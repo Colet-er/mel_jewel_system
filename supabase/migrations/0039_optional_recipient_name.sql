@@ -2,14 +2,23 @@
 -- Migration: 0039_optional_recipient_name.sql
 -- Requires 0033.
 --
--- The recipient (customer) name may be left blank. Before, a new customer
--- created from a reservation or import without a recipient name got the FB
--- Name copied into it, so invoices showed the FB Name as the recipient.
--- Now the name stays blank ('' — the column is NOT NULL) and screens show
--- "Not provided". Only a customer with neither an FB Name nor a recipient
--- name is still called 'Guest Customer'.
--- Existing customers are not changed. Safe to re-run.
+-- Shipping details are optional: recipient name, contact number, and address
+-- may all be empty (NULL). Phone and address were already nullable; the
+-- recipient name (customers.name) was NOT NULL, so a new customer without a
+-- recipient name got the FB Name copied into it and invoices showed the FB
+-- Name as the recipient.
+--
+-- 1. customers.name may be NULL.
+-- 2. A blank recipient name is stored as NULL (screens show "Not provided").
+--    Only a customer with neither an FB Name nor a recipient name is still
+--    called 'Guest Customer'.
+-- 3. Existing empty names ('') become NULL. Other names are not changed.
+-- Safe to re-run.
 -- ============================================================
+
+alter table public.customers alter column name drop not null;
+
+update public.customers set name = null where name is not null and btrim(name) = '';
 
 create or replace function public.resolve_reservation_customer(
   p_fb_name text,
@@ -63,8 +72,8 @@ begin
   if v_id is null then
     insert into public.customers (name, fb_name, address, phone, created_by)
     values (
-      -- Blank recipient name stays blank when there is an FB Name to identify the customer.
-      coalesce(v_name, case when v_fb is null then 'Guest Customer' else '' end),
+      -- Blank recipient name stays empty (NULL) when an FB Name identifies the customer.
+      coalesce(v_name, case when v_fb is null then 'Guest Customer' end),
       v_fb, v_address, v_phone, auth.uid()
     )
     returning id into v_id;

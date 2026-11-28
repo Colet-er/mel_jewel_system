@@ -35,7 +35,8 @@ export async function saveCustomer(input: CustomerInput): Promise<CustomerAction
   }
 
   const values = {
-    name: input.name.trim(),
+    // Recipient name is optional: blank is saved as NULL.
+    name: input.name.trim() || null,
     fb_name: input.fbName?.trim() || null,
     address: input.address?.trim() || null,
     phone: input.phone?.trim() || null,

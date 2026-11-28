@@ -10,7 +10,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 
 export interface CustomerItemValues {
   id: string;
-  name: string;
+  /** Recipient name; optional (NULL when not provided). */
+  name: string | null;
   fb_name: string | null;
   address: string | null;
   phone: string | null;
@@ -59,7 +60,7 @@ function CustomerFormModal({ initial, onClose, onSuccess }: CustomerFormProps) {
     if (initial) {
       const ok = await confirm({
         title: "Save Customer Changes",
-        description: `Are you sure you want to save changes to customer "${name.trim() || initial.name}"?`,
+        description: `Are you sure you want to save changes to customer "${name.trim() || fbName.trim() || initial.fb_name || initial.name || "this customer"}"?`,
         confirmLabel: "Save Changes",
         variant: "primary",
       });
@@ -255,7 +256,7 @@ export function CustomerRowActions({
   async function handleDelete() {
     const ok = await confirm({
       title: "Delete Customer",
-      description: `Are you sure you want to delete customer "${item.name}"? Historical orders will be preserved, but this customer will be archived.`,
+      description: `Are you sure you want to delete customer "${item.fb_name || item.name || "this customer"}"? Historical orders will be preserved, but this customer will be archived.`,
       confirmLabel: "Delete Customer",
       variant: "danger",
     });
@@ -268,7 +269,7 @@ export function CustomerRowActions({
         setError(result.message || "Failed to delete customer.");
         return;
       }
-      onSuccess?.(result.message || `Customer "${item.name}" deleted successfully.`);
+      onSuccess?.(result.message || `Customer "${item.fb_name || item.name || "this customer"}" deleted successfully.`);
       router.refresh();
     });
   }

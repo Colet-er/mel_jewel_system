@@ -57,7 +57,7 @@ export default async function CustomersPage({
               filename="customers.csv"
               headers={CSV_HEADERS}
               rows={(customers ?? []).map((customer) => [
-                customer.name,
+                customer.name ?? "",
                 customer.fb_name ?? "",
                 customer.address ?? "",
                 customer.phone ?? "",

@@ -178,7 +178,7 @@ describe("round2", () => {
 describe("mapRpcError", () => {
   it("maps validation errors to user-friendly messages", () => {
     // RPC errors include P0001 error code
-    expect(mapRpcError(new Error('P0001: Customer name is required'))).toBe("Customer name is required.");
+    expect(mapRpcError(new Error('P0001: Customer name is required'))).toMatch(/migrations 0033 to 0039/);
     expect(mapRpcError(new Error('P0001: Item name is required'))).toBe("Item name is required.");
     expect(mapRpcError(new Error('P0001: Quantity must be at least 1'))).toBe("Quantity must be at least 1.");
     expect(mapRpcError(new Error('P0001: Price cannot be negative'))).toBe("Price cannot be negative.");
@@ -216,8 +216,21 @@ describe("mapRpcError", () => {
     expect(mapRpcError(new Error("foreign key constraint violated"))).toBe("Referenced record not found.");
   });
 
-  it("returns generic message for unknown errors", () => {
-    expect(mapRpcError(new Error("Some random error"))).toBe("Could not save the reservation.");
+  it("reads the separate Supabase error code and never hides the real reason", () => {
+    // Real Supabase errors: code is a separate field, not part of the message.
+    expect(mapRpcError({ code: "P0001", message: "Customer name is required" })).toMatch(/Apply them to allow a blank recipient name/);
+    expect(mapRpcError({ code: "P0001", message: "Downpayment exceeds reservation total" })).toBe(
+      "Downpayment cannot exceed the total amount."
+    );
+    expect(mapRpcError({ code: "P0001", message: "Some new rule from the database" })).toBe("Some new rule from the database.");
+    expect(mapRpcError({ code: "PGRST202", message: "Could not find the function public.create_reservation" })).toMatch(
+      /missing the latest updates/
+    );
+    expect(mapRpcError({ code: "42501", message: "Not authorized" })).toBe("You are not authorized to create reservations.");
+  });
+
+  it("returns the real message for unknown errors", () => {
+    expect(mapRpcError(new Error("Some random error"))).toBe("Could not save the reservation: Some random error");
     expect(mapRpcError(null)).toBe("Could not save the reservation.");
     expect(mapRpcError(undefined)).toBe("Could not save the reservation.");
   });

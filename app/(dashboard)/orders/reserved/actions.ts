@@ -410,6 +410,7 @@ export async function createReservation(
     const { data, error } = await supabase.rpc("create_reservation", payload);
 
     if (error) {
+      console.error("create_reservation failed:", error.code, error.message, error.details ?? "");
       return { ok: false, message: mapRpcError(error) };
     }
 
@@ -685,7 +686,10 @@ export async function updateReservation(
       p_type: input.type,
       p_items: itemsPayload,
     });
-    if (error) return { ok: false, message: mapRpcError(error) };
+    if (error) {
+      console.error("update_reservation failed:", error.code, error.message, error.details ?? "");
+      return { ok: false, message: mapRpcError(error) };
+    }
 
     if (input.orderSource !== undefined) {
       const { error: sourceError } = await supabase.rpc("set_order_source", {

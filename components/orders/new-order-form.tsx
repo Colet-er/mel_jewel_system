@@ -8,7 +8,7 @@ import { formatCurrency } from "@/lib/utils/format";
 
 interface CustomerOption {
   id: string;
-  name: string;
+  name: string | null;
   fb_name?: string | null;
 }
 

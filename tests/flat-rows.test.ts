@@ -112,9 +112,10 @@ describe("recipient name may be blank", () => {
     expect(getShippingDetails({ name: "", phone: "0917", address: "Addr" }).name).toBeNull();
   });
 
-  it("the database keeps it blank for new customers with an FB Name (0039)", () => {
+  it("the database stores it as NULL for new customers with an FB Name (0039)", () => {
     const sql = readFileSync(join(process.cwd(), "supabase", "migrations", "0039_optional_recipient_name.sql"), "utf8");
-    expect(sql).toContain("coalesce(v_name, case when v_fb is null then 'Guest Customer' else '' end)");
+    expect(sql).toContain("alter table public.customers alter column name drop not null;");
+    expect(sql).toContain("coalesce(v_name, case when v_fb is null then 'Guest Customer' end)");
     expect(sql).not.toMatch(/coalesce\(v_name, v_fb/);
   });
 });

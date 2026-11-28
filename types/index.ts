@@ -24,7 +24,8 @@ export type ReservationType = "regular" | "cod" | "pasabuy" | "pasabuy_cod";
 
 export interface Customer {
   id: string;
-  name: string;
+  /** Recipient name; optional (NULL when not provided). */
+  name: string | null;
   address: string | null;
   email: string | null;
   phone: string | null;
@@ -170,7 +171,8 @@ export interface Order {
   created_at: string;
   updated_at: string;
   customer?: {
-    name: string;
+    /** Recipient name; optional (NULL when not provided). */
+    name: string | null;
     fb_name?: string | null;
     phone?: string | null;
     address?: string | null;
@@ -255,7 +257,8 @@ export interface Collection {
     } | null;
   } | null;
   customer?: {
-    name: string;
+    /** Recipient name; optional (NULL when not provided). */
+    name: string | null;
     fb_name?: string | null;
     phone?: string | null;
     address?: string | null;
