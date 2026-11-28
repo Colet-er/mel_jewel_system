@@ -18,11 +18,6 @@ export interface Column<Row> {
   headerContent?: ReactNode;
   className?: string;
   render: (row: Row) => ReactNode;
-  /**
-   * With `groupKey` on the table, a spanning cell is drawn once for each group of
-   * consecutive rows and spans them, so the group reads as one row.
-   */
-  spanGroup?: boolean;
   /** Low-priority column: hidden on screens narrower than this breakpoint. */
   hideBelow?: Breakpoint;
 }
@@ -33,8 +28,6 @@ interface DataTableProps<Row> {
   /** Rendered inside the card when there are no rows. */
   empty: ReactNode;
   rowKey: (row: Row) => string;
-  /** Consecutive rows with the same key form one group (e.g. the items of one order). */
-  groupKey?: (row: Row) => string;
 }
 
 /**
@@ -49,17 +42,10 @@ export function stackClassForColumns(count: number): string {
   return "stack-1120";
 }
 
-export function DataTable<Row>({ columns, rows, empty, rowKey, groupKey }: DataTableProps<Row>) {
+/** A flat table: every row renders every column; cells are never merged across rows. */
+export function DataTable<Row>({ columns, rows, empty, rowKey }: DataTableProps<Row>) {
   if (rows.length === 0) {
     return <>{empty}</>;
-  }
-
-  // Index of the first row in each group, and how many rows that group has.
-  const groupStart = rows.map((row, index) => !groupKey || index === 0 || groupKey(row) !== groupKey(rows[index - 1]));
-  function groupSpan(index: number): number {
-    let span = 1;
-    while (index + span < rows.length && !groupStart[index + span]) span += 1;
-    return span;
   }
 
   return (
@@ -85,25 +71,14 @@ export function DataTable<Row>({ columns, rows, empty, rowKey, groupKey }: DataT
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {rows.map((row, index) => {
-            const continuation = !groupStart[index];
+          {rows.map((row) => {
             return (
-              <tr
-                key={rowKey(row)}
-                className={cn(
-                  "transition-colors hover:bg-white/[0.02]",
-                  // Additional items of one order get a different background.
-                  continuation && "bg-white/[0.05]"
-                )}
-              >
+              <tr key={rowKey(row)} className="transition-colors hover:bg-white/[0.02]">
                 {columns.map((column) => {
-                  if (column.spanGroup && groupKey && continuation) return null;
-                  const span = column.spanGroup && groupKey ? groupSpan(index) : 1;
                   return (
                     <td
                       key={column.key}
                       data-label={column.key === "select" ? undefined : column.header}
-                      rowSpan={span > 1 ? span : undefined}
                       className={cn(
                         "break-words px-2.5 py-3 align-middle text-foreground sm:px-3 xl:px-4",
                         column.hideBelow && HIDE_BELOW[column.hideBelow],

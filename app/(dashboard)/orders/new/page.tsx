@@ -12,7 +12,7 @@ export default async function NewOrderPage() {
   const supabase = await createClient();
 
   const [customersResult, productsResult] = await Promise.all([
-    supabase.from("customers").select("id, name").order("name"),
+    supabase.from("customers").select("id, name, fb_name").order("name"),
     supabase.from("products").select("id, name, price").eq("is_active", true).order("name"),
   ]);
 

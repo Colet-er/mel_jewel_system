@@ -20,9 +20,14 @@ describe("validateCustomerInput", () => {
     expect(error).toBeNull();
   });
 
-  it("fails when name is missing or empty", () => {
-    expect(validateCustomerInput({ name: "" })).toBe("Customer name is required.");
-    expect(validateCustomerInput({ name: "   " })).toBe("Customer name is required.");
+  it("allows a blank recipient name when an FB name is given", () => {
+    expect(validateCustomerInput({ name: "", fbName: "Jam Test" })).toBeNull();
+    expect(validateCustomerInput({ name: "   ", fbName: "Jam Test" })).toBeNull();
+  });
+
+  it("needs at least an FB name or a recipient name", () => {
+    expect(validateCustomerInput({ name: "" })).toBe("Enter an FB name or a recipient name.");
+    expect(validateCustomerInput({ name: "   ", fbName: "  " })).toBe("Enter an FB name or a recipient name.");
   });
 
   it("fails when name exceeds maximum length", () => {

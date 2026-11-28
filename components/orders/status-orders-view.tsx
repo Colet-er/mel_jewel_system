@@ -76,8 +76,10 @@ interface StatusRow {
   items: { code: string; name: string; qty: number }[];
   /** Every item code joined, for the Details panel. */
   allCodes: string;
-  /** Unique table key; one order can span several rows. */
+  /** Unique table key; an order with several items has one row per item. */
   rowKey: string;
+  /** First row of its order: order-level money is shown on this row only. */
+  firstOfOrder: boolean;
   /** LBC booking reference (not the tracking no. or claim code). */
   bookingReference: string | null;
   /** Individual item entries on the order (identical names counted separately). */
@@ -246,6 +248,7 @@ function buildRow(order: Order, kind: StatusViewKind): StatusRow {
     itemCount: itemEntryCount(order),
     settlement: classifySettlement(order),
     shipRelated: [],
+    firstOfOrder: true,
   };
 }
 
@@ -724,6 +727,10 @@ function toCsvRow(row: StatusRow): (string | number)[] {
  * Splits an order into one table row per item. The first row keeps the order's
  * own cells; the later rows only fill the item columns (see the table below).
  */
+/**
+ * ONE ITEM = ONE ROW: each item of an order is its own, complete table row
+ * (date, FB Name, type, action repeated). No merged cells.
+ */
 function expandItemRows(row: StatusRow): StatusRow[] {
   if (row.items.length <= 1) return [row];
   return row.items.map((item, index) => ({
@@ -732,8 +739,12 @@ function expandItemRows(row: StatusRow): StatusRow[] {
     codes: item.code,
     itemName: item.name,
     qty: item.qty,
+    firstOfOrder: index === 0,
   }));
 }
+
+/** Order-level money columns: shown on the order's first row only, never repeated per item. */
+const ORDER_MONEY_KEYS = ["amount", "totalPaid", "balance", "dpPaid"];
 
 /** Totals for the Completed summary cards, split by how each transaction was settled. */
 function summarizeCompleted(rows: StatusRow[]) {
@@ -859,9 +870,23 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
 
   // Item columns fill every row; every other column spans the order's item rows,
   // so one order reads as one row.
+  // Flat table: every item row renders every column (no merged cells). Order
+  // money appears once per order so it is never read or added up per item.
   const ITEM_COLUMN_KEYS = ["codes", "itemName", "qty"];
   const tableColumns: Column<StatusRow>[] = columns.map((column) =>
-    ITEM_COLUMN_KEYS.includes(column.key) ? column : { ...column, spanGroup: true }
+    ORDER_MONEY_KEYS.includes(column.key)
+      ? {
+          ...column,
+          render: (row: StatusRow) =>
+            row.firstOfOrder ? (
+              column.render(row)
+            ) : (
+              <span className="text-muted" title="Same order as the row above — shown once per order">
+                —
+              </span>
+            ),
+        }
+      : column
   );
   const showsItemColumns = columns.some((column) => ITEM_COLUMN_KEYS.includes(column.key));
   const tableRows = showsItemColumns ? rows.flatMap(expandItemRows) : rows;
@@ -982,7 +1007,6 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
                 columns={tableColumns}
                 rows={tableRows}
                 rowKey={(row) => row.rowKey}
-                groupKey={(row) => row.id}
                 empty={
                   <EmptyState
                     icon={<Package className="h-8 w-8" aria-hidden />}

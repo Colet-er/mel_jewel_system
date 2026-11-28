@@ -51,8 +51,8 @@ function CustomerFormModal({ initial, onClose, onSuccess }: CustomerFormProps) {
     event.preventDefault();
     setError(null);
 
-    if (!name.trim()) {
-      setError("Customer name is required.");
+    if (!name.trim() && !fbName.trim()) {
+      setError("Enter an FB name or a recipient name.");
       return;
     }
 
@@ -128,16 +128,15 @@ function CustomerFormModal({ initial, onClose, onSuccess }: CustomerFormProps) {
         <form onSubmit={submit} className="space-y-4 p-5 sm:p-6">
           <div>
             <Label htmlFor="customer-name">
-              Customer Name <span className="text-primary">*</span>
+              Recipient Name <span className="text-xs font-normal text-muted">(optional)</span>
             </Label>
             <Input
               id="customer-name"
               className="h-11"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              required
               autoFocus={!initial}
-              placeholder="e.g. Maria Santos"
+              placeholder="Leave blank if not known yet"
               autoComplete="off"
             />
           </div>

@@ -22,6 +22,7 @@ import { dbTypeToForm } from "@/lib/utils/reservation-type";
 import { Button } from "@/components/ui/button";
 import { SortHeaderButton } from "@/components/ui/sort-header";
 import { sortRows, type SortDir } from "@/lib/utils/sort";
+import { flattenOrderItems, markFirstOfOrder, type FlatItem } from "@/lib/utils/item-rows";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   ReservationFormModal,
@@ -123,6 +124,18 @@ function toFormValues(row: ReservedItemRow): ReservationFormValues {
   };
 }
 
+function reservedItemsOf(row: ReservedItemRow): FlatItem[] {
+  if (row.items && row.items.length > 0) {
+    return row.items.map((item) => ({
+      code: item.sku,
+      name: item.name,
+      quantity: item.quantity,
+      amount: Math.round(item.quantity * item.unitPrice * 100) / 100,
+    }));
+  }
+  return [{ code: row.itemCode, name: row.itemName, quantity: row.qty, amount: row.amount }];
+}
+
 export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableProps) {
   const confirm = useConfirm();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -142,15 +155,16 @@ export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableP
 
   const [sort, setSort] = useState<{ key: ReservedSortKey; dir: SortDir }>({ key: "fbName", dir: "asc" });
 
-  const visibleRows = useMemo(() => {
-    const accessor =
+  // ONE ITEM = ONE ROW: every item is its own row repeating its order's date,
+  // FB Name, type, and Manage action. Nothing is grouped or merged.
+  const itemRows = useMemo(() => {
+    const byOrder =
       sort.key === "createdAt"
-        ? (row: ReservedItemRow) => row.createdAt
-        : sort.key === "itemName"
-          ? (row: ReservedItemRow) => row.itemName
-          : (row: ReservedItemRow) => row.fbName;
-    return sortRows(rows, accessor, sort.dir).map((row) => ({ row, isSelected: selected.has(row.id) }));
-  }, [rows, selected, sort]);
+        ? sortRows(rows, (row) => row.createdAt, sort.dir)
+        : sortRows(rows, (row) => row.fbName, sort.key === "fbName" ? sort.dir : "asc");
+    const flat = flattenOrderItems(byOrder, reservedItemsOf);
+    return sort.key === "itemName" ? markFirstOfOrder(sortRows(flat, (r) => r.item.name, sort.dir)) : flat;
+  }, [rows, sort]);
 
   function toggleSort(key: ReservedSortKey) {
     setSort((current) =>
@@ -342,75 +356,64 @@ export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableP
               </tr>
             </thead>
             <tbody>
-              {visibleRows.flatMap(({ row, isSelected }) => {
-                // One table row per item. The order's own cells span those rows.
-                const itemLines =
-                  row.items && row.items.length > 0
-                    ? row.items.map((item) => ({ name: item.name, code: item.sku, quantity: item.quantity }))
-                    : [{ name: row.itemName, code: row.itemCode, quantity: row.qty }];
-                const span = itemLines.length;
-                const rowClass = `transition-colors hover:bg-primary/[0.045] ${isSelected ? "bg-primary/5" : ""}`;
-
-                return itemLines.map((item, index) => {
-                  const first = index === 0;
-                  const spanAttr = first && span > 1 ? { rowSpan: span } : {};
-                  return (
-                    <tr
-                      key={`${row.id}-${index}`}
-                      className={`${rowClass} ${first ? "" : "bg-white/[0.05]"} ${index === span - 1 ? "border-b border-white/[0.055]" : ""}`}
-                    >
-                      {first ? (
-                        <>
-                          <td {...spanAttr} className="px-2.5 py-3 align-middle sm:px-3 sm:py-3.5">
-                            <input
-                              type="checkbox"
-                              aria-label={`Select reservation for ${row.fbName}`}
-                              checked={isSelected}
-                              onChange={() => toggleOne(row.id)}
-                              className={checkboxClass}
-                            />
-                          </td>
-                          <td data-label="Reserve Date" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                            {formatDate(row.createdAt)}
-                          </td>
-                          <td data-label="FB Name" {...spanAttr} className="px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                            <WithSourceBadge source={row.source}>
-                              <FbNameInvoiceLink orderId={row.id} fbName={row.fbName} />
-                            </WithSourceBadge>
-                          </td>
-                        </>
-                      ) : null}
-                      <td data-label="Item" className="px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                        <div className="min-w-[6rem] max-w-[22rem] break-words" title={item.code ? `${item.code} · ${item.name}` : item.name}>
-                          {item.code ? (
-                            <span className="mr-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">{item.code}</span>
-                          ) : null}
-                          {item.name}
-                        </div>
-                      </td>
-                      <td data-label="Qty" className="px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                        {item.quantity.toLocaleString("en-US")}
-                      </td>
-                      {first ? (
-                        <>
-                          <td data-label="Amount" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.amount)}</td>
-                          <td data-label="DP" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.dpPaid)}</td>
-                          <td data-label="Balance" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.balance)}</td>
-                          <td data-label="Order Type" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                            {formatReservationType(row.type)}
-                          </td>
-                          <td data-label="Action" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                            <ManageMenu
-                              row={row}
-                              disabled={isPending}
-                              onNotice={setNotice}
-                            />
-                          </td>
-                        </>
-                      ) : null}
-                    </tr>
+              {itemRows.map(({ key, order: row, item, itemNumber, itemCount, firstOfOrder }) => {
+                const isSelected = selected.has(row.id);
+                const cell = "px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4";
+                // Order-level money is shown on the order's first row only (never counted per item).
+                const orderMoney = (value: number) =>
+                  firstOfOrder ? (
+                    formatCurrency(value)
+                  ) : (
+                    <span className="text-muted" title={`Same order as the row above (${itemCount} items) — shown once per order`}>
+                      —
+                    </span>
                   );
-                });
+                return (
+                  <tr
+                    key={key}
+                    className={`border-b border-white/[0.055] transition-colors hover:bg-primary/[0.045] ${isSelected ? "bg-primary/5" : ""}`}
+                  >
+                    <td className="px-2.5 py-3 align-middle sm:px-3 sm:py-3.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${row.fbName}'s order (item ${itemNumber} of ${itemCount})`}
+                        checked={isSelected}
+                        onChange={() => toggleOne(row.id)}
+                        className={checkboxClass}
+                      />
+                    </td>
+                    <td data-label="Reserve Date" className={`whitespace-nowrap ${cell}`}>
+                      {formatDate(row.createdAt)}
+                    </td>
+                    <td data-label="FB Name" className={cell}>
+                      <WithSourceBadge source={row.source}>
+                        <FbNameInvoiceLink orderId={row.id} fbName={row.fbName} />
+                      </WithSourceBadge>
+                    </td>
+                    <td data-label="Item" className={cell}>
+                      <div className="max-w-[22rem] break-words" title={item.code ? `${item.code} · ${item.name}` : item.name}>
+                        {item.code ? (
+                          <span className="mr-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">{item.code}</span>
+                        ) : null}
+                        {item.name}
+                      </div>
+                    </td>
+                    <td data-label="Qty" className={`text-right ${cell}`}>
+                      {item.quantity.toLocaleString("en-US")}
+                    </td>
+                    <td data-label="Amount" className={`whitespace-nowrap text-right ${cell}`}>
+                      {formatCurrency(item.amount)}
+                    </td>
+                    <td data-label="DP" className={`whitespace-nowrap text-right ${cell}`}>{orderMoney(row.dpPaid)}</td>
+                    <td data-label="Balance" className={`whitespace-nowrap text-right ${cell}`}>{orderMoney(row.balance)}</td>
+                    <td data-label="Order Type" className={`whitespace-nowrap ${cell}`}>
+                      {formatReservationType(row.type)}
+                    </td>
+                    <td data-label="Action" className={`whitespace-nowrap text-right ${cell}`}>
+                      <ManageMenu row={row} disabled={isPending} onNotice={setNotice} />
+                    </td>
+                  </tr>
+                );
               })}
             </tbody>
             <tfoot>

@@ -9,6 +9,7 @@ import { formatCurrency } from "@/lib/utils/format";
 interface CustomerOption {
   id: string;
   name: string;
+  fb_name?: string | null;
 }
 
 interface ProductOption {
@@ -84,7 +85,7 @@ export function NewOrderForm({ customers, products }: NewOrderFormProps) {
           <option value="">Select a customer…</option>
           {customers.map((customer) => (
             <option key={customer.id} value={customer.id}>
-              {customer.name}
+              {[customer.fb_name, customer.name].filter(Boolean).join(" · ") || "—"}
             </option>
           ))}
         </select>
