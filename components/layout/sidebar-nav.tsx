@@ -42,7 +42,7 @@ export function SidebarNav({ onNavigate, role, developerAccess, collapsed }: Sid
             // Dashboard, Financial Reports and Account Management are developer-only.
             (item.href !== "/commission" || isDeveloper) &&
             (item.href !== "/dashboard" || isDeveloper) &&
-            (item.href !== "/orders/claimed" || isOwnerOrDev) &&
+            (item.href !== "/orders/completed" || isOwnerOrDev) &&
             (item.href !== "/reports" || isDeveloper) &&
             (item.href !== "/accounts" || isDeveloper)
         );

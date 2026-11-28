@@ -1,11 +1,12 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { ReservationInput, ReservationLineItemInput } from "@/types";
 import { validateReservationInput, round2, mapRpcError } from "@/lib/utils/reservation-validation";
 import { isDeliveryStatus } from "@/lib/utils/delivery-status";
+import { importFingerprint } from "@/lib/utils/reservation-import";
 import {
   PAYMENT_EVIDENCE_BUCKET,
   calculatePaymentBalance,
@@ -383,8 +384,9 @@ export async function createReservation(
         }))
       : null;
 
-    const customerNameVal =
-      input.customerName?.trim() || input.fbName?.trim() || "Guest Customer";
+    // The database resolves the customer by FB name and only falls back to the
+    // FB name for a brand-new customer's display name (migration 0033).
+    const customerNameVal = input.customerName?.trim() || null;
 
     const payload = {
       p_fb_name: input.fbName?.trim() || null,
@@ -434,41 +436,198 @@ export async function createReservation(
   }
 }
 
-export interface ImportReservationsResult {
-  created: number;
-  failed: { fbName: string; message: string }[];
+/** Reservations per server-action call during an import (keeps each request short). */
+const IMPORT_BATCH_SIZE = 25;
+
+export interface ImportBatchEntry {
+  /** Client-side id of the group, echoed back in the outcome. */
+  clientKey: string;
+  input: ReservationInput;
+  /** Import even if an identical reservation was imported before. */
+  allowDuplicate?: boolean;
+  /** 2, 3, … for the 2nd, 3rd identical entry in the same file (identical rows are separate entries). */
+  occurrence?: number;
+}
+
+export type ImportOutcome =
+  | { clientKey: string; status: "created"; orderId: string; orderNumber: string }
+  | {
+      clientKey: string;
+      status: "duplicate";
+      orderId: string;
+      orderNumber: string;
+      /** The earlier order was deleted; it is not added back. */
+      deleted: boolean;
+    }
+  | { clientKey: string; status: "failed"; message: string };
+
+function importKeyFor(input: ReservationInput, occurrence?: number): string {
+  const n = Number.isInteger(occurrence) && (occurrence as number) > 1 ? Math.min(occurrence as number, 100000) : 1;
+  return `imp1:${createHash("sha256").update(importFingerprint(input, n)).digest("hex")}`;
+}
+
+function importErrorMessage(error: { code?: string; message?: string } | null): string {
+  const raw = error?.message ?? "";
+  if (/function .*import_reservation|could not find the function/i.test(raw)) {
+    return "Import is not set up in the database yet. Apply migration 0033 first.";
+  }
+  const mapped = mapRpcError(error);
+  // Keep the database's own wording when the mapper has nothing specific.
+  return mapped === "Could not save the reservation." && raw ? `Could not save the reservation: ${raw}` : mapped;
 }
 
 /**
- * Creates one reservation per parsed CSV group. Each input is re-validated on
- * the server by createReservation, so a tampered client payload cannot bypass
- * the normal checks. Runs sequentially so one bad row never blocks the rest.
+ * Imports one batch of parsed reservations. Each reservation is re-validated
+ * here and written by the import_reservation RPC in a single transaction
+ * (customer + order + items + downpayment + source), so a reservation is
+ * either fully saved or not saved at all. The import key makes retries safe:
+ * a reservation that already exists is reported as a duplicate, not re-created.
  */
-export async function importReservations(
-  inputs: ReservationInput[]
-): Promise<ImportReservationsResult> {
-  const MAX = 200;
-  const list = Array.isArray(inputs) ? inputs.slice(0, MAX) : [];
-  const failed: ImportReservationsResult["failed"] = [];
-  let created = 0;
+export async function importReservationBatch(entries: ImportBatchEntry[]): Promise<ImportOutcome[]> {
+  const list = Array.isArray(entries) ? entries.slice(0, IMPORT_BATCH_SIZE) : [];
+  const outcomes: ImportOutcome[] = [];
+  if (list.length === 0) return outcomes;
 
-  for (const raw of list) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return list.map((entry) => ({
+      clientKey: String(entry?.clientKey ?? ""),
+      status: "failed" as const,
+      message: "Your session expired. Sign in and try again.",
+    }));
+  }
+
+  let createdAny = false;
+  for (const entry of list) {
+    const clientKey = String(entry?.clientKey ?? "");
+    const raw = entry?.input;
+    if (!raw || typeof raw !== "object") {
+      outcomes.push({ clientKey, status: "failed", message: "Missing reservation data." });
+      continue;
+    }
     // Never let an import target an existing order.
     const input: ReservationInput = { ...raw, compileTargetOrderId: undefined, invoiceNumber: undefined };
-    const fbName = input.fbName?.trim() || input.customerName?.trim() || "Unnamed";
-    const result = await createReservation(input);
-    if (result.ok) {
-      created += 1;
+    const validationError = validateReservationInput(input);
+    if (validationError) {
+      outcomes.push({ clientKey, status: "failed", message: validationError });
+      continue;
+    }
+    if (input.downpayment > 0 && !input.downpaymentMethod) {
+      outcomes.push({ clientKey, status: "failed", message: "Select a payment method for the downpayment." });
+      continue;
+    }
+
+    const items = (input.items ?? []).map((item) => ({
+      item_name: item.itemName.trim(),
+      item_code: item.itemCode?.trim() || null,
+      category_name: item.category?.trim() || null,
+      quantity: Math.max(1, Math.floor(item.quantity)),
+      price: round2(item.unitPrice),
+    }));
+    if (items.length === 0) {
+      outcomes.push({ clientKey, status: "failed", message: "The reservation has no items." });
+      continue;
+    }
+
+    const baseKey = importKeyFor(input, entry.occurrence);
+    const { data, error } = await supabase.rpc("import_reservation", {
+      p_import_key: entry.allowDuplicate ? `${baseKey}:${randomUUID()}` : baseKey,
+      p_order_source: input.orderSource ?? null,
+      p_fb_name: input.fbName?.trim() || null,
+      p_customer_name: input.customerName?.trim() || null,
+      p_customer_address: input.customerAddress?.trim() || null,
+      p_phone: input.phone?.trim() || null,
+      p_items: items,
+      p_discount: round2(input.discount),
+      p_shipping_fee: round2(input.shippingFee),
+      p_downpayment: round2(input.downpayment),
+      p_downpayment_method: input.downpayment > 0 ? input.downpaymentMethod : null,
+      p_type: input.type,
+    });
+
+    const row = (
+      data as { order_id: string; order_number: string; duplicate: boolean; was_deleted?: boolean }[] | null
+    )?.[0];
+    if (error || !row) {
+      outcomes.push({ clientKey, status: "failed", message: importErrorMessage(error) });
+      continue;
+    }
+    if (row.duplicate) {
+      outcomes.push({
+        clientKey,
+        status: "duplicate",
+        orderId: row.order_id,
+        orderNumber: row.order_number,
+        deleted: Boolean(row.was_deleted),
+      });
     } else {
-      failed.push({ fbName, message: result.message });
+      createdAny = true;
+      outcomes.push({ clientKey, status: "created", orderId: row.order_id, orderNumber: row.order_number });
     }
   }
 
-  if (Array.isArray(inputs) && inputs.length > MAX) {
-    failed.push({ fbName: "—", message: `Only the first ${MAX} reservations were imported.` });
+  if (createdAny) {
+    revalidateReservationPaths();
+    revalidatePath("/customers");
   }
+  return outcomes;
+}
 
-  return { created, failed };
+export interface PreviouslyImported {
+  orderId: string;
+  orderNumber: string;
+  createdAt: string;
+  /** The order was deleted; importing skips it unless re-adding is chosen. */
+  deleted: boolean;
+}
+
+/** For the import preview: which parsed reservations were already imported. */
+export async function findPreviouslyImported(
+  entries: { clientKey: string; input: ReservationInput; occurrence?: number }[]
+): Promise<{ ok: true; found: Record<string, PreviouslyImported> } | { ok: false; message: string }> {
+  const list = Array.isArray(entries) ? entries.slice(0, 2000) : [];
+  const keyToClient = new Map<string, string[]>();
+  for (const entry of list) {
+    if (!entry?.input) continue;
+    const key = importKeyFor(entry.input, entry.occurrence);
+    keyToClient.set(key, [...(keyToClient.get(key) ?? []), String(entry.clientKey)]);
+  }
+  if (keyToClient.size === 0) return { ok: true, found: {} };
+
+  const supabase = await createClient();
+  const found: Record<string, PreviouslyImported> = {};
+  const keys = Array.from(keyToClient.keys());
+  for (let i = 0; i < keys.length; i += 200) {
+    const { data, error } = await supabase.rpc("find_imported_orders", { p_import_keys: keys.slice(i, i + 200) });
+    if (error) {
+      return {
+        ok: false,
+        message: /could not find the function|does not exist/i.test(error.message)
+          ? "Apply migration 0033 to enable duplicate checks."
+          : "Could not check for previously imported reservations.",
+      };
+    }
+    for (const row of (data ?? []) as {
+      import_key: string;
+      order_id: string;
+      order_number: string;
+      created_at: string;
+      deleted?: boolean;
+    }[]) {
+      for (const clientKey of keyToClient.get(row.import_key) ?? []) {
+        found[clientKey] = {
+          orderId: row.order_id,
+          orderNumber: row.order_number,
+          createdAt: row.created_at,
+          deleted: Boolean(row.deleted),
+        };
+      }
+    }
+  }
+  return { ok: true, found };
 }
 
 export async function updateReservation(
@@ -504,8 +663,9 @@ export async function updateReservation(
         }))
       : null;
 
-    const customerNameVal =
-      input.customerName?.trim() || input.fbName?.trim() || "Guest Customer";
+    // The database resolves the customer by FB name and only falls back to the
+    // FB name for a brand-new customer's display name (migration 0033).
+    const customerNameVal = input.customerName?.trim() || null;
 
     const { error } = await supabase.rpc("update_reservation", {
       p_order_id: orderId,
@@ -587,77 +747,8 @@ export async function cancelSelectedOrders(
   return { succeeded, failed };
 }
 
-/**
- * Moves each selected paid / reserved / RTO order to the Booking stage via the
- * mark_order_booked RPC (stamps booked_at and writes status history).
- */
-export async function bookSelectedOrders(rawIds: string[]): Promise<BulkActionResult> {
-  const ids = sanitizeIds(rawIds);
-  const supabase = await createClient();
-
-  const succeeded: string[] = [];
-  const failed: { id: string; message: string }[] = [];
-
-  for (const id of ids) {
-    const { error } = await supabase.rpc("mark_order_booked", { p_order_id: id });
-    if (error) {
-      failed.push({ id, message: error.message });
-    } else {
-      succeeded.push(id);
-    }
-  }
-
-  if (succeeded.length > 0) {
-    revalidatePath("/orders/reserved");
-    revalidatePath("/orders/paid");
-    revalidatePath("/orders/booking");
-    revalidatePath("/orders/rto");
-    revalidatePath("/dashboard");
-  }
-
-  return { succeeded, failed };
-}
-
-export type BookWithTrackingResult =
-  | { ok: true; trackingSaved: boolean; message: string }
-  | { ok: false; message: string };
-
-/**
- * Books one order and, when given, saves its tracking number in the same
- * request (used by the "Book Order" form on the Paid page).
- */
-export async function bookOrderWithTracking(
-  orderId: string,
-  rawTrackingNumber: string
-): Promise<BookWithTrackingResult> {
-  if (!UUID_PATTERN.test(orderId)) return { ok: false, message: "Invalid order id." };
-  const trackingNumber = rawTrackingNumber.trim();
-  if (trackingNumber.length > 100) {
-    return { ok: false, message: "Tracking number must be 100 characters or fewer." };
-  }
-
-  const booked = await bookSelectedOrders([orderId]);
-  if (booked.succeeded.length === 0) {
-    const message = booked.failed[0]?.message ?? "";
-    if (/function .* does not exist|could not find the function/i.test(message)) {
-      return { ok: false, message: "Booking is not set up in the database yet. Apply migration 0028 first." };
-    }
-    if (/downpayment is required/i.test(message)) {
-      return { ok: false, message: "Record at least a downpayment before booking this order." };
-    }
-    if (/not authorized/i.test(message)) return { ok: false, message: "You are not authorized to book orders." };
-    return { ok: false, message: "Could not book this order. It may have changed; refresh and try again." };
-  }
-
-  if (!trackingNumber) {
-    return { ok: true, trackingSaved: false, message: "Order booked. Add the tracking no. on the Booking page." };
-  }
-
-  const saved = await setOrderTrackingNumber(orderId, trackingNumber);
-  return saved.ok
-    ? { ok: true, trackingSaved: true, message: `Order booked with tracking no. ${trackingNumber}.` }
-    : { ok: true, trackingSaved: false, message: `Order booked, but the tracking no. was not saved: ${saved.message}` };
-}
+// Booking and shipping now go through app/(dashboard)/orders/workflow-actions.ts
+// (booking reference / tracking number required, migration 0036).
 
 /** Sets (or clears) the delivery-status chip on an order. */
 export async function setOrderDeliveryStatus(
@@ -848,14 +939,21 @@ export async function updateOrderTransactionType(
     return { ok: false, message: "Invalid transaction type." };
   }
 
+  // RPC (migration 0034) so every role may change it; a direct UPDATE is limited by the staff-only RLS policy.
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("orders")
-    .update({ reservation_type: type })
-    .eq("id", orderId);
+  const { error } = await supabase.rpc("set_order_reservation_type", {
+    p_order_id: orderId,
+    p_type: type,
+  });
 
   if (error) {
-    return { ok: false, message: error.message };
+    if (/could not find the function|does not exist/i.test(error.message)) {
+      return { ok: false, message: "Apply migration 0034 to allow changing the transaction type." };
+    }
+    if (error.code === "42501" || /not authorized/i.test(error.message)) {
+      return { ok: false, message: "You are not authorized to change this order." };
+    }
+    return { ok: false, message: "Could not update the transaction type. Please try again." };
   }
 
   revalidateReservationPaths();

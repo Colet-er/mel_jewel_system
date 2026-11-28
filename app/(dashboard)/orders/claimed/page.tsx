@@ -1,20 +1,15 @@
-import { notFound } from "next/navigation";
-import { getCurrentProfile } from "@/lib/supabase/auth";
-import { isDeveloperEmail } from "@/lib/auth/developer";
-import { StatusOrdersView } from "@/components/orders/status-orders-view";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "Claimed Orders" };
-
-/** Claimed orders are visible to the owner (and the developer account) only. */
+/** The Claimed page is now the Completed page (claimed orders are listed there). */
 export default async function ClaimedOrdersPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const { user, profile } = await getCurrentProfile();
-  const canView =
-    profile?.role === "owner" || profile?.role === "developer" || isDeveloperEmail(user.email);
-  if (!canView) notFound();
-
-  return <StatusOrdersView kind="claimed" searchParams={searchParams} />;
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(await searchParams)) {
+    if (typeof value === "string") params.set(key, value);
+  }
+  const query = params.toString();
+  redirect(query ? `/orders/completed?${query}` : "/orders/completed");
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, Printer, Image as LucideImage, CreditCard, Calendar, BadgeCheck, X } from "lucide-react";
 import Image from "next/image";
@@ -9,6 +9,7 @@ import {
   BUSINESS_NAME,
   REGULAR_COPY_BUTTONS,
   buildInvoiceSummary,
+  getShippingDetails,
   getInvoiceMessage,
   getInvoiceStatusLabel,
   getInvoiceTransactionLabel,
@@ -23,6 +24,7 @@ import { PaymentFormModal } from "@/components/orders/payment-form";
 import { PaymentEntryActions } from "@/components/orders/payment-entry-actions";
 import { updateOrderTransactionType } from "@/app/(dashboard)/orders/reserved/actions";
 import { cn } from "@/lib/utils/cn";
+import { cleanupInvoicePrint, prepareInvoicePrint } from "@/lib/utils/invoice-print";
 
 function SummaryRow({
   label,
@@ -35,6 +37,42 @@ function SummaryRow({
     <div className="flex items-center justify-between gap-4 py-1 text-xs sm:text-sm">
       <span className="font-medium text-zinc-500">{label}</span>
       <span className="font-semibold tabular-nums text-zinc-800">{value}</span>
+    </div>
+  );
+}
+
+/**
+ * FB NAME is the order's identifier; SHIPPING DETAILS are the recipient's own
+ * name, contact number, and address (all from the order's customer record).
+ * Missing values are shown as "Not provided" rather than left blank or filled
+ * with another field.
+ */
+function InvoiceCustomerBlock({ customer }: { customer: Order["customer"] | null }) {
+  const fbName = customer?.fb_name?.trim() || "";
+  const shipping = getShippingDetails(customer);
+  return (
+    <div className="min-w-0 space-y-2.5">
+      <p className="text-sm leading-snug">
+        <span className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-pink-500">FB Name: </span>
+        <span className="break-words font-bold text-zinc-900">{fbName || "—"}</span>
+      </p>
+      <div>
+        <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-pink-500">Shipping Details:</p>
+        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+          <dt className="font-semibold uppercase text-zinc-400">Name:</dt>
+          <dd className={shipping.name ? "break-words font-semibold text-zinc-900" : "italic text-zinc-400"}>
+            {shipping.name ?? "Not provided"}
+          </dd>
+          <dt className="font-semibold uppercase text-zinc-400">Contact No:</dt>
+          <dd className={shipping.phone ? "break-words text-zinc-800" : "italic text-zinc-400"}>
+            {shipping.phone ?? "Not provided"}
+          </dd>
+          <dt className="font-semibold uppercase text-zinc-400">Address:</dt>
+          <dd className={shipping.address ? "max-w-sm break-words text-zinc-800" : "italic text-zinc-400"}>
+            {shipping.address ?? "Not provided"}
+          </dd>
+        </dl>
+      </div>
     </div>
   );
 }
@@ -90,9 +128,13 @@ function CopyPanel({ order, summary }: { order: Order; summary: InvoiceSummary }
 
 export function InvoiceView({
   order: initialOrder,
+  entries: initialEntries,
   onOrderChanged,
 }: {
+  /** The invoice: one entry, or several entries of one FB Name combined (lib/utils/invoice-group.ts). */
   order: Order;
+  /** The separate entries on this invoice. Omitted → the invoice is just `order`. */
+  entries?: Order[];
   /** Called after a payment or type change so a host (e.g. the invoice modal) can reload. */
   onOrderChanged?: () => void;
 }) {
@@ -100,7 +142,31 @@ export function InvoiceView({
   const confirm = useConfirm();
   const [currentOrder, setCurrentOrder] = useState<Order>(initialOrder);
   const order = currentOrder;
+  const entries = initialEntries && initialEntries.length > 0 ? initialEntries : [initialOrder];
+  const isCombined = entries.length > 1;
+  /** Record Payment covers the whole (combined) invoice; see components/orders/payment-form.tsx. */
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const invoiceRef = useRef<HTMLDivElement>(null);
+
+  // Print a clean copy of the invoice (also for Ctrl+P) so long invoices flow onto extra pages.
+  useEffect(() => {
+    const before = () => {
+      prepareInvoicePrint(invoiceRef.current);
+    };
+    const after = () => cleanupInvoicePrint();
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      window.removeEventListener("beforeprint", before);
+      window.removeEventListener("afterprint", after);
+      cleanupInvoicePrint();
+    };
+  }, []);
+
+  function handlePrint() {
+    prepareInvoicePrint(invoiceRef.current);
+    window.print();
+  }
   const [notice, setNotice] = useState<string | null>(null);
   const [isUpdatingType, startTypeTransition] = useTransition();
 
@@ -117,7 +183,9 @@ export function InvoiceView({
     if (newType === currentType || isUpdatingType) return;
     const ok = await confirm({
       title: "Change Transaction Type",
-      description: `Are you sure you want to change the transaction type to ${newType.toUpperCase()}?`,
+      description: isCombined
+        ? `Change the transaction type to ${newType.toUpperCase()} for all ${entries.length} entries on this invoice?`
+        : `Are you sure you want to change the transaction type to ${newType.toUpperCase()}?`,
       confirmLabel: "Change Type",
       variant: "primary",
     });
@@ -126,14 +194,22 @@ export function InvoiceView({
     setCurrentOrder(updated);
 
     startTypeTransition(async () => {
-      const res = await updateOrderTransactionType(currentOrder.id, newType);
-      if (res.ok) {
-        setNotice(`Transaction type successfully updated to ${newType.toUpperCase()}.`);
-        router.refresh();
-        onOrderChanged?.();
-      } else {
-        setNotice(res.message ?? "Failed to update transaction type.");
+      let failed = 0;
+      let lastError: string | undefined;
+      for (const entry of entries) {
+        const res = await updateOrderTransactionType(entry.id, newType);
+        if (!res.ok) {
+          failed += 1;
+          lastError = res.message;
+        }
       }
+      if (failed === 0) {
+        setNotice(`Transaction type successfully updated to ${newType.toUpperCase()}${isCombined ? ` for ${entries.length} entries` : ""}.`);
+      } else {
+        setNotice(`${failed} of ${entries.length} entries could not be updated: ${lastError ?? "Failed to update transaction type."}`);
+      }
+      router.refresh();
+      onOrderChanged?.();
     });
   }
 
@@ -146,6 +222,9 @@ export function InvoiceView({
 
   const allEvidence = currentOrder.payments?.flatMap((p) => p.evidence ?? []) ?? [];
   const canRecordPayment = currentOrder.status !== "cancelled" && summary.amountDue > 0;
+  function handleRecordPayment() {
+    setShowPaymentModal(true);
+  }
 
   return (
     <div className="space-y-4">
@@ -200,19 +279,27 @@ export function InvoiceView({
 
         <div className="flex flex-wrap items-center gap-2">
           {canRecordPayment ? (
-            <Button size="sm" onClick={() => setShowPaymentModal(true)}>
+            <Button size="sm" onClick={handleRecordPayment}>
               <BadgeCheck className="h-4 w-4" aria-hidden />
               Record Payment
             </Button>
           ) : null}
-          <Button variant="secondary" size="sm" onClick={() => window.print()}>
+          <Button variant="secondary" size="sm" onClick={handlePrint}>
             <Printer className="h-4 w-4" aria-hidden />
             Print Invoice
           </Button>
         </div>
       </div>
 
+      {isCombined ? (
+        <p className="invoice-actions mx-auto max-w-2xl rounded-lg border border-sky-400/20 bg-sky-400/[0.06] px-3 py-2 text-xs text-sky-200">
+          Combined invoice: {entries.length} entries for FB Name <strong>{currentOrder.customer?.fb_name}</strong>. Each entry
+          stays a separate order; only this invoice compiles their items.
+        </p>
+      ) : null}
+
       <Card
+        ref={invoiceRef}
         id="invoice-document"
         className="mx-auto max-w-2xl overflow-hidden rounded-xl border border-pink-300 bg-white text-zinc-800 shadow-lg"
       >
@@ -246,21 +333,7 @@ export function InvoiceView({
         </header>
 
         <section className="grid gap-4 border-b border-pink-200 px-4 py-3.5 sm:grid-cols-[1fr_auto] sm:px-6">
-          <div>
-            <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-pink-500">
-              Bill To:
-            </p>
-            <p className="mt-1 text-sm font-bold text-zinc-900">{summary.customerName}</p>
-            {order.customer?.fb_name ? (
-              <p className="text-xs text-zinc-500">FB: {order.customer.fb_name}</p>
-            ) : null}
-            {order.customer?.phone ? (
-              <p className="text-xs text-zinc-500">{order.customer.phone}</p>
-            ) : null}
-            {order.customer?.address ? (
-              <p className="max-w-xs text-xs text-zinc-500">{order.customer.address}</p>
-            ) : null}
-          </div>
+          <InvoiceCustomerBlock customer={order.customer ?? null} />
 
           <dl className="grid grid-cols-[auto_auto] content-start gap-x-4 gap-y-1 text-xs sm:min-w-48 sm:text-sm">
             <dt className="font-semibold text-zinc-400">Date</dt>
@@ -271,7 +344,7 @@ export function InvoiceView({
         </section>
 
         <div>
-          <table className="w-full text-left text-xs sm:text-sm">
+          <table className="fit-table text-left text-xs sm:text-sm">
             <thead>
               <tr className="bg-pink-500 text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-white">
                 <th scope="col" className="w-28 px-4 py-2.5 text-left whitespace-nowrap sm:px-6">Code</th>
@@ -311,7 +384,7 @@ export function InvoiceView({
           </table>
         </div>
 
-        <section className="grid gap-4 px-4 py-4 sm:grid-cols-2 sm:px-6">
+        <section className="invoice-keep-together grid gap-4 px-4 py-4 sm:grid-cols-2 sm:px-6">
           <div className="flex flex-col justify-end">
             <p className="text-base font-black tracking-wide text-pink-500">THANK YOU 💗</p>
             <p className="text-xs italic text-zinc-500">for your purchase</p>
@@ -410,6 +483,7 @@ export function InvoiceView({
                           {payment.created_at ? formatDate(payment.created_at) : "—"}
                         </div>
                         {currentOrder.status !== "cancelled" && payment.id ? (
+                          <span className="invoice-actions">
                           <PaymentEntryActions
                             payment={{
                               id: payment.id,
@@ -425,6 +499,7 @@ export function InvoiceView({
                               onOrderChanged?.();
                             }}
                           />
+                          </span>
                         ) : null}
                       </div>
                     </div>
@@ -516,6 +591,7 @@ export function InvoiceView({
           onSuccess={(msg) => {
             setShowPaymentModal(false);
             setNotice(msg);
+            router.refresh();
             onOrderChanged?.();
           }}
         />

@@ -310,8 +310,8 @@ export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableP
       {rows.length === 0 ? (
         <>{empty}</>
       ) : (
-        <div className="w-full rounded-b-2xl">
-          <table className="w-full text-left text-xs sm:text-sm">
+        <div className="fit-wrap rounded-b-2xl">
+          <table className="fit-table stack-960 text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-white/[0.07] bg-white/[0.025]">
                 <th scope="col" className="w-10 px-2.5 py-3 sm:px-3">
@@ -346,8 +346,8 @@ export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableP
                 // One table row per item. The order's own cells span those rows.
                 const itemLines =
                   row.items && row.items.length > 0
-                    ? row.items.map((item) => ({ name: item.name, quantity: item.quantity }))
-                    : [{ name: row.itemName, quantity: row.qty }];
+                    ? row.items.map((item) => ({ name: item.name, code: item.sku, quantity: item.quantity }))
+                    : [{ name: row.itemName, code: row.itemCode, quantity: row.qty }];
                 const span = itemLines.length;
                 const rowClass = `transition-colors hover:bg-primary/[0.045] ${isSelected ? "bg-primary/5" : ""}`;
 
@@ -370,31 +370,36 @@ export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableP
                               className={checkboxClass}
                             />
                           </td>
-                          <td {...spanAttr} className="whitespace-nowrap px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
+                          <td data-label="Reserve Date" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
                             {formatDate(row.createdAt)}
                           </td>
-                          <td {...spanAttr} className="px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
+                          <td data-label="FB Name" {...spanAttr} className="px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
                             <WithSourceBadge source={row.source}>
                               <FbNameInvoiceLink orderId={row.id} fbName={row.fbName} />
                             </WithSourceBadge>
                           </td>
                         </>
                       ) : null}
-                      <td className="px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
-                        <div className="min-w-[6rem] break-words">{item.name}</div>
+                      <td data-label="Item" className="px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
+                        <div className="min-w-[6rem] max-w-[22rem] break-words" title={item.code ? `${item.code} · ${item.name}` : item.name}>
+                          {item.code ? (
+                            <span className="mr-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">{item.code}</span>
+                          ) : null}
+                          {item.name}
+                        </div>
                       </td>
-                      <td className="px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
+                      <td data-label="Qty" className="px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
                         {item.quantity.toLocaleString("en-US")}
                       </td>
                       {first ? (
                         <>
-                          <td {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.amount)}</td>
-                          <td {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.dpPaid)}</td>
-                          <td {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.balance)}</td>
-                          <td {...spanAttr} className="whitespace-nowrap px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
+                          <td data-label="Amount" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.amount)}</td>
+                          <td data-label="DP" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.dpPaid)}</td>
+                          <td data-label="Balance" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">{formatCurrency(row.balance)}</td>
+                          <td data-label="Order Type" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
                             {formatReservationType(row.type)}
                           </td>
-                          <td {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
+                          <td data-label="Action" {...spanAttr} className="whitespace-nowrap px-2.5 py-3 text-right align-middle sm:px-3.5 sm:py-3.5 xl:px-4">
                             <ManageMenu
                               row={row}
                               disabled={isPending}

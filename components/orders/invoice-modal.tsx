@@ -42,11 +42,13 @@ export function FbNameInvoiceLink({ orderId, fbName, className }: FbNameInvoiceL
 
 function InvoiceModal({ orderId, onClose }: { orderId: string; onClose: () => void }) {
   const [order, setOrder] = useState<Order | null>(null);
+  const [entries, setEntries] = useState<Order[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const applyResult = useCallback((result: Awaited<ReturnType<typeof loadInvoiceOrder>>) => {
     if (result.ok) {
       setOrder(result.order);
+      setEntries(result.entries);
       setError(null);
     } else {
       setError(result.message);
@@ -109,7 +111,7 @@ function InvoiceModal({ orderId, onClose }: { orderId: string; onClose: () => vo
             {error}
           </p>
         ) : order ? (
-          <InvoiceView order={order} onOrderChanged={reload} />
+          <InvoiceView order={order} entries={entries} onOrderChanged={reload} />
         ) : (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
             <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden />

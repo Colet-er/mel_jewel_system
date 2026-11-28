@@ -2,7 +2,7 @@ import { StatusOrdersView } from "@/components/orders/status-orders-view";
 
 export const metadata = { title: "Branch Collect" };
 
-/** COD orders with the Branch Collect status. Staff enter the claim code here. */
+/** BRANCH COLLECT stage: shipped orders with a balance. The only action is Claimed. */
 export default async function BranchCollectPage({
   searchParams,
 }: {

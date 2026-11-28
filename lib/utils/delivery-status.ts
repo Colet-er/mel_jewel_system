@@ -1,5 +1,5 @@
 /**
- * Courier / delivery labels shown as the Status chip on the Booking, Shipped,
+ * Courier / delivery labels shown as the Status chip on the Booked, Shipped,
  * Claimed, RTO and Cancelled pages. Display only — never changes the page an
  * order is listed on. Keep in sync with orders_delivery_status_check (0030).
  */

@@ -6,7 +6,6 @@ import Link from "next/link";
 import {
   BadgeCheck,
   Ban,
-  CheckCircle2,
   ClipboardList,
   Eye,
   MoreHorizontal,
@@ -15,19 +14,14 @@ import {
   X,
 } from "lucide-react";
 import type { OrderStatus } from "@/types";
-import {
-  cancelSelectedOrders,
-  claimSelectedOrders,
-  markOrderRto,
-  shipSelectedOrders,
-} from "@/app/(dashboard)/orders/reserved/actions";
+import { cancelSelectedOrders, markOrderRto } from "@/app/(dashboard)/orders/reserved/actions";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { PaymentFormModal } from "@/components/orders/payment-form";
-import { BookOrderDialog } from "@/components/orders/book-order-dialog";
+import { BookingDialog, ShipmentDialog, type RelatedEntry } from "@/components/orders/workflow-dialogs";
 
-export type StatusViewKind = "paid" | "booked" | "shipped" | "claimed" | "cancelled" | "rto" | "branch_collect";
+export type StatusViewKind = "paid" | "booked" | "shipped" | "completed" | "cancelled" | "rto" | "branch_collect";
 
 export interface StatusManageRow {
   id: string;
@@ -38,6 +32,10 @@ export interface StatusManageRow {
   status: OrderStatus;
   /** Needed before a booked order can be marked as shipped. */
   trackingNumber?: string | null;
+  /** LBC booking reference (shown read-only when shipping). */
+  bookingReference?: string | null;
+  /** Other entries of the same parcel (same booking ref) offered when shipping. */
+  shipRelated?: RelatedEntry[];
 }
 
 interface StatusManageMenuProps {
@@ -53,6 +51,7 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
   const [showRtoModal, setShowRtoModal] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [bookDialog, setBookDialog] = useState<{ again: boolean } | null>(null);
+  const [showShipDialog, setShowShipDialog] = useState(false);
   const [rtoReason, setRtoReason] = useState("");
   const [rtoNotes, setRtoNotes] = useState("");
   const [rtoError, setRtoError] = useState<string | null>(null);
@@ -138,55 +137,11 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
     setBookDialog({ again });
   }
 
-  async function handleShip() {
+  /** Opens the Shipping Information form (tracking no. is entered there). */
+  function handleShip() {
     setOpen(false);
     setActionError(null);
-    if (!row.trackingNumber?.trim()) {
-      setActionError("Add the tracking no. first, then mark as shipped.");
-      return;
-    }
-    const ok = await confirm({
-      title: "Mark as Shipped",
-      description: `Mark ${orderLabel} as shipped with tracking no. ${row.trackingNumber}?`,
-      confirmLabel: "Mark as Shipped",
-      variant: "primary",
-    });
-    if (!ok) return;
-
-    startTransition(async () => {
-      try {
-        const result = await shipSelectedOrders([row.id]);
-        if (result.succeeded.length === 0) {
-          const message = result.failed[0]?.message ?? "";
-          setActionError(
-            /tracking number/i.test(message)
-              ? "Add the tracking no. first, then mark as shipped."
-              : "Could not mark this order as shipped."
-          );
-        }
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : "Could not mark this order as shipped.");
-      }
-    });
-  }
-
-  async function handleClaim() {
-    setOpen(false);
-    const ok = await confirm({
-      title: "Claim Order",
-      description: `Mark ${orderLabel} as claimed?`,
-      confirmLabel: "Mark as Claimed",
-      variant: "primary",
-    });
-    if (!ok) return;
-
-    startTransition(async () => {
-      try {
-        await claimSelectedOrders([row.id]);
-      } catch (err) {
-        console.error("Claim failed:", err);
-      }
-    });
+    setShowShipDialog(true);
   }
 
   function handleRtoSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -244,12 +199,9 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
       </Link>
 
       {/* Status Specific Action Buttons inside Manage Menu */}
+      {/* Paid: booking starts from View Order (review first), so there is no Book item here. */}
       {kind === "paid" ? (
         <>
-          <button role="menuitem" type="button" className={itemClass} onClick={() => handleBook()}>
-            <ClipboardList className="h-4 w-4 text-muted" aria-hidden />
-            Book Order
-          </button>
           {/* RTO only applies to fully paid orders; downpayment-only reservations can be cancelled instead. */}
           {row.status === "paid" ? (
           <button
@@ -277,10 +229,6 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
 
       {kind === "shipped" ? (
         <>
-          <button role="menuitem" type="button" className={itemClass} onClick={handleClaim}>
-            <CheckCircle2 className="h-4 w-4 text-muted" aria-hidden />
-            Claim Order
-          </button>
           <button
             role="menuitem"
             type="button"
@@ -303,7 +251,8 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
         </button>
       ) : null}
 
-      {row.status !== "cancelled" && row.balance > 0 ? (
+      {/* Branch Collect: the balance is collected in the Claimed step, so no separate payment here. */}
+      {!["cancelled", "branch_collect", "claimed", "completed"].includes(row.status) && row.balance > 0 ? (
         <button
           role="menuitem"
           type="button"
@@ -318,7 +267,7 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
         </button>
       ) : null}
 
-      {row.status !== "cancelled" && row.status !== "claimed" ? (
+      {!["cancelled", "claimed", "completed", "branch_collect"].includes(row.status) ? (
         <button
           role="menuitem"
           type="button"
@@ -457,11 +406,20 @@ export function StatusManageMenu({ row, kind, disabled }: StatusManageMenuProps)
       {paymentModal}
       {rtoModal}
       {bookDialog ? (
-        <BookOrderDialog
+        <BookingDialog
           orderId={row.id}
-          orderLabel={orderLabel}
+          fbName={row.fbName}
           again={bookDialog.again}
           onClose={() => setBookDialog(null)}
+        />
+      ) : null}
+      {showShipDialog ? (
+        <ShipmentDialog
+          orderId={row.id}
+          fbName={row.fbName}
+          bookingReference={row.bookingReference ?? null}
+          related={row.shipRelated ?? []}
+          onClose={() => setShowShipDialog(false)}
         />
       ) : null}
       {actionError ? (

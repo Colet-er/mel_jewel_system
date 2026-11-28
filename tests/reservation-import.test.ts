@@ -40,7 +40,7 @@ describe("reservation import template", () => {
 });
 
 describe("buildReservationsFromCsv", () => {
-  it("groups rows by FB name into one multi-item reservation", () => {
+  it("makes every row its own entry; the same FB Name shares one spelling but is not merged", () => {
     const csv = [
       header,
       "Maria S.,Freshwater pearl necklace,PRL-001,1,1500,500",
@@ -50,18 +50,19 @@ describe("buildReservationsFromCsv", () => {
     const { reservations, fileError } = buildReservationsFromCsv(csv);
 
     expect(fileError).toBeNull();
-    expect(reservations).toHaveLength(2);
+    expect(reservations).toHaveLength(3);
 
-    const maria = reservations[0];
-    expect(maria.error).toBeNull();
-    expect(maria.lines).toEqual([2, 3]);
-    expect(maria.input.items?.[1]).toMatchObject({ itemName: "Pearl stud earrings", itemCode: "PRL-002", quantity: 2, unitPrice: 450 });
-    expect(maria.input.amount).toBe(2400);
-    expect(maria.input.downpayment).toBe(500);
-    expect(maria.input.downpaymentMethod).toBe(DEFAULT_IMPORT_PAYMENT_METHOD);
-    expect(maria.input.type).toBe("regular");
+    const [necklace, studs, ana] = reservations;
+    expect(necklace).toMatchObject({ lines: [2], fbName: "Maria S.", error: null });
+    expect(necklace.input.items).toEqual([{ itemName: "Freshwater pearl necklace", itemCode: "PRL-001", quantity: 1, unitPrice: 1500 }]);
+    expect(necklace.input.downpayment).toBe(500);
+    expect(necklace.input.downpaymentMethod).toBe(DEFAULT_IMPORT_PAYMENT_METHOD);
+    expect(necklace.input.type).toBe("regular");
 
-    const ana = reservations[1];
+    expect(studs).toMatchObject({ lines: [3], fbName: "Maria S.", error: null });
+    expect(studs.input.amount).toBe(900);
+    expect(studs.input.downpayment).toBe(0);
+
     expect(ana.error).toBeNull();
     expect(ana.input.type).toBe("cod");
     expect(ana.input.downpayment).toBe(0);

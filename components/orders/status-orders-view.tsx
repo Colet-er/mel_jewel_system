@@ -1,5 +1,4 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { Package } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -27,12 +26,15 @@ import {
 } from "@/components/orders/bulk-selection";
 import { DELIVERY_STATUS_CONFIG, isDeliveryStatus, type DeliveryStatus } from "@/lib/utils/delivery-status";
 import { TrackingNumberCell } from "@/components/orders/tracking-number-cell";
-import { ClaimCodeCell, OrderSourceSelect, OrderSourceTag } from "@/components/orders/order-field-cells";
+import { ClaimCodeCell, OrderSourceTag } from "@/components/orders/order-field-cells";
 import { isCodType, isPasabuyType } from "@/lib/utils/reservation-type";
-import { OrderDetailsPopover, type DetailsSection } from "@/components/orders/order-details-popover";
+import { PAYMENT_STATUS_LABELS, getPaymentStatus } from "@/lib/utils/payment-status";
+import { SETTLEMENT_LABELS, classifySettlement, itemEntryCount, type Settlement } from "@/lib/utils/settlement";
+import { shippingCompanions } from "@/lib/utils/workflow";
+import { ClaimButton, ShipButton, type RelatedEntry } from "@/components/orders/workflow-dialogs";
 import { StatCard } from "@/components/ui/stat-card";
 
-export type StatusViewKind = "paid" | "booked" | "shipped" | "claimed" | "cancelled" | "rto" | "branch_collect";
+export type StatusViewKind = "paid" | "booked" | "shipped" | "completed" | "cancelled" | "rto" | "branch_collect";
 
 export interface StatusOrdersViewProps {
   kind: StatusViewKind;
@@ -76,6 +78,14 @@ interface StatusRow {
   allCodes: string;
   /** Unique table key; one order can span several rows. */
   rowKey: string;
+  /** LBC booking reference (not the tracking no. or claim code). */
+  bookingReference: string | null;
+  /** Individual item entries on the order (identical names counted separately). */
+  itemCount: number;
+  /** Completed page: how the transaction was settled, from the payment records. */
+  settlement: Settlement;
+  /** Booked page: other booked entries of this customer with the same booking ref. */
+  shipRelated: RelatedEntry[];
 }
 
 const META: Record<
@@ -96,8 +106,8 @@ const META: Record<
     emptyDescription: "Reservations with a downpayment or full payment will appear here.",
   },
   booked: {
-    title: "Booking",
-    description: "Booked orders waiting to ship. Add the tracking no., then mark as shipped.",
+    title: "Booked",
+    description: "Orders booked in LBC. Mark as Shipped and enter the tracking number to move them to Shipped.",
     dateLabel: "Booked Date",
     emptyTitle: "No booked orders",
     emptyDescription: "Paid orders you book for shipping will appear here.",
@@ -109,19 +119,21 @@ const META: Record<
     emptyTitle: "No shipped orders",
     emptyDescription: "Booked orders marked as Shipped will appear here.",
   },
-  claimed: {
-    title: "Claimed Orders",
-    description: "Orders received and confirmed by customers. Sort or filter by Regular / Pasabuy and date.",
-    dateLabel: "Claimed Date",
-    emptyTitle: "No claimed orders",
-    emptyDescription: "Shipped orders marked as Claimed will appear here.",
+  completed: {
+    title: "Completed",
+    description:
+      "Final transaction records: fully paid orders marked Completed, and Branch Collect orders that were claimed (COD).",
+    dateLabel: "Completed Date",
+    emptyTitle: "No completed transactions",
+    emptyDescription: "Fully paid shipped orders marked Completed and claimed Branch Collect orders appear here.",
   },
   branch_collect: {
     title: "Branch Collect",
-    description: "COD orders for branch collection. Enter the claim code to release the COD money.",
-    dateLabel: "Date",
+    description:
+      "Shipped orders with a balance, waiting at the branch. When the customer claims the parcel and pays, mark it Claimed.",
+    dateLabel: "Branch Collect Date",
     emptyTitle: "No branch collect orders",
-    emptyDescription: "COD orders with the Branch Collect status will appear here.",
+    emptyDescription: "Shipped orders with a balance that you move to Branch Collect appear here.",
   },
   cancelled: {
     title: "Cancelled Orders",
@@ -173,12 +185,14 @@ function buildRow(order: Order, kind: StatusViewKind): StatusRow {
   const date =
     kind === "paid"
       ? (order.paid_at ?? latestPaymentDate(order) ?? order.updated_at)
-      : kind === "booked" || kind === "branch_collect"
+      : kind === "booked"
         ? (order.booked_at ?? order.updated_at)
+      : kind === "branch_collect"
+        ? (order.branch_collect_at ?? order.shipped_at ?? order.updated_at)
       : kind === "shipped"
         ? (order.shipped_at ?? order.updated_at)
-        : kind === "claimed"
-          ? (order.claimed_at ?? order.updated_at)
+        : kind === "completed"
+          ? (order.completed_at ?? order.claimed_at ?? order.updated_at)
           : kind === "rto"
             ? (order.rto_at ?? order.updated_at)
             : (order.cancelled_at ?? order.updated_at);
@@ -228,23 +242,38 @@ function buildRow(order: Order, kind: StatusViewKind): StatusRow {
     rtoReason: order.rto_reason || "—",
     rtoNotes: order.rto_notes || "—",
     status: order.status,
+    bookingReference: order.booking_reference?.trim() || null,
+    itemCount: itemEntryCount(order),
+    settlement: classifySettlement(order),
+    shipRelated: [],
   };
 }
 
 /** Chip shown when an order has no delivery status saved yet. */
 const DEFAULT_DELIVERY_STATUS: Partial<Record<StatusViewKind, DeliveryStatus>> = {
   shipped: "shipped",
-  claimed: "delivered",
+  completed: "delivered",
   rto: "rto",
   branch_collect: "branch_collect",
 };
 
+/** URL of each page (used to clear a one-time notice). */
+const PAGE_PATHS: Record<StatusViewKind, string> = {
+  paid: "/orders/paid",
+  booked: "/orders/booking",
+  shipped: "/orders/shipped",
+  branch_collect: "/orders/branch-collect",
+  completed: "/orders/completed",
+  cancelled: "/orders/cancelled",
+  rto: "/orders/rto",
+};
+
 /** Bulk actions offered (with row checkboxes) on each page. */
 const BULK_ACTIONS: Record<StatusViewKind, BulkAction[]> = {
-  paid: ["cancel"],
-  booked: ["ship", "cancel"],
-  shipped: ["claim", "cancel"],
-  claimed: [],
+  paid: ["book", "cancel"],
+  booked: ["cancel"],
+  shipped: ["cancel"],
+  completed: [],
   cancelled: [],
   rto: ["cancel"],
   branch_collect: [],
@@ -293,9 +322,9 @@ function buildColumns(
     key: "fbName",
     header: "FB Name",
     headerContent: sortHeader("FB Name", "fbName"),
-    className: "min-w-[11rem] whitespace-nowrap",
+    className: "min-w-[8.5rem]",
     render: (row) => (
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <FbNameInvoiceLink orderId={row.id} fbName={row.fbName} />
         <OrderSourceTag orderId={row.id} source={row.source} />
       </div>
@@ -306,14 +335,14 @@ function buildColumns(
     header: "Item",
     headerContent: sortHeader("Item", "itemName"),
     render: (row) => (
-      <div className="min-w-[6rem] break-words">{row.itemName}</div>
+      <div className="min-w-[6rem] max-w-[20rem] break-words" title={row.itemName}>{row.itemName}</div>
     ),
   };
   const addressColumn: Column<StatusRow> = {
     key: "address",
     header: "Address",
     render: (row) => (
-      <div className="min-w-[6rem] break-words text-muted">{row.address}</div>
+      <div className="line-clamp-2 min-w-[7rem] max-w-[16rem] break-words text-muted" title={row.address}>{row.address}</div>
     ),
   };
   const qtyColumn: Column<StatusRow> = {
@@ -347,13 +376,13 @@ function buildColumns(
     header: "Payment",
     className: "whitespace-nowrap",
     render: (row) =>
-      row.balance > 0 ? (
-        <span className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-400">
-          With Downpayment
+      getPaymentStatus(row.amount, row.totalPaid) === "fully_paid" ? (
+        <span className="inline-flex items-center whitespace-nowrap rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-success">
+          {PAYMENT_STATUS_LABELS.fully_paid}
         </span>
       ) : (
-        <span className="inline-flex items-center rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-semibold text-success">
-          Fully Paid
+        <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-amber-400">
+          {PAYMENT_STATUS_LABELS.paid_with_balance}
         </span>
       ),
   };
@@ -364,6 +393,23 @@ function buildColumns(
     className: "text-right whitespace-nowrap",
     render: (row) => <StatusManageMenu row={row} kind={kind} />,
   };
+  const bookingRefColumn: Column<StatusRow> = {
+    key: "bookingReference",
+    header: "Booking Ref No.",
+    className: "whitespace-nowrap",
+    render: (row) =>
+      row.bookingReference ? (
+        <span className="font-mono text-xs text-sky-200">{row.bookingReference}</span>
+      ) : (
+        <span className="text-muted">—</span>
+      ),
+  };
+  const itemCountColumn: Column<StatusRow> = {
+    key: "itemCount",
+    header: "Number of Items",
+    className: "text-right whitespace-nowrap tabular-nums",
+    render: (row) => row.itemCount.toLocaleString("en-US"),
+  };
 
   const phoneColumn: Column<StatusRow> = {
     key: "phone",
@@ -372,38 +418,38 @@ function buildColumns(
     render: (row) => row.phone,
   };
 
+  // Paid page: no Phone column (the phone stays on the customer record and in the CSV export).
   if (kind === "paid") {
     return [
       dateColumn,
       fbNameColumn,
-      phoneColumn,
       itemColumn,
-      qtyColumn,
+      { ...qtyColumn, hideBelow: "md" },
       amountColumn,
       {
         key: "totalPaid",
         header: "Total Paid",
-        className: "text-right whitespace-nowrap",
+        className: "text-right whitespace-nowrap text-emerald-300/90",
+        hideBelow: "md",
         render: (row) => formatCurrency(row.totalPaid),
       },
       {
         key: "balance",
         header: "Balance",
         className: "text-right whitespace-nowrap",
-        render: (row) => formatCurrency(row.balance),
+        render: (row) => (
+          <span className={row.balance > 0 ? "font-semibold text-amber-400" : "text-muted"}>
+            {formatCurrency(row.balance)}
+          </span>
+        ),
       },
-      orderTypeColumn,
+      { ...orderTypeColumn, hideBelow: "lg" },
       paymentStateColumn,
       actionColumn,
     ];
   }
 
   // Booking and Shipped share the tracking layout:
-  const codeColumn: Column<StatusRow> = {
-    key: "codes",
-    header: "Code",
-    render: (row) => <span className="break-words">{row.codes}</span>,
-  };
   const dpColumn: Column<StatusRow> = {
     key: "dpPaid",
     header: "DP",
@@ -431,12 +477,6 @@ function buildColumns(
       />
     ),
   };
-  const shippedDateColumn: Column<StatusRow> = {
-    key: "shippedDate",
-    header: "Date Shipped",
-    className: "whitespace-nowrap",
-    render: (row) => (row.shippedDate ? formatDate(row.shippedDate) : "—"),
-  };
   const claimCodeColumn: Column<StatusRow> = {
     key: "claimCode",
     header: "Claim Code",
@@ -459,110 +499,115 @@ function buildColumns(
       </div>
     ),
   };
-  const detailsColumn = (sections: (row: StatusRow) => DetailsSection[]): Column<StatusRow> => ({
-    key: "details",
-    header: "Details",
-    className: "whitespace-nowrap",
-    render: (row) => <OrderDetailsPopover title={row.fbName} sections={sections(row)} />,
-  });
 
+  // Shipped: focused on shipment tracking. The old Details panel only repeated
+  // item codes, order type, and payment references (all on View Order), so it
+  // is gone. Next stage is chosen in Status: COMPLETED (fully paid) or BRANCH COLLECT (balance).
   if (kind === "shipped") {
     return [
       dateColumn,
       fbNameColumn,
-      itemColumn,
-      amountSummaryColumn,
+      bookingRefColumn,
       trackingColumn,
-      statusColumn,
-      detailsColumn((row) => [
-        {
-          heading: "Order info",
-          body: (
-            <>
-              <DetailRow label="Code">
-                <span className="break-words">{row.allCodes}</span>
-              </DetailRow>
-              <DetailRow label="Order type">{row.orderType}</DetailRow>
-              <DetailRow label="Reference">
-                <span className="text-muted [overflow-wrap:anywhere]">{row.reference}</span>
-              </DetailRow>
-            </>
-          ),
-        },
-        {
-          heading: "Staff settings",
-          body: (
-            <>
-              <DetailRow label="Source">
-                <OrderSourceSelect orderId={row.id} value={row.source} />
-              </DetailRow>
-              <DetailRow label="Claim code">
-                <ClaimCodeCell orderId={row.id} value={row.claimCode} isCod={row.isCod} />
-              </DetailRow>
-            </>
-          ),
-        },
-      ]),
+      amountSummaryColumn,
+      {
+        key: "status",
+        header: "Status",
+        className: "whitespace-nowrap",
+        render: (row) => (
+          <DeliveryStatusSelect
+            orderId={row.id}
+            value={row.deliveryStatus ?? null}
+            stageMoves={{ balance: row.balance, fbName: row.fbName }}
+          />
+        ),
+      },
       actionColumn,
     ];
   }
 
-  // Booking: Date, FB Name, Code, Item, Amount, DP, Balance, Reference, Tracking No., Order Type.
+  // Booked: the tracking no. is entered in the Mark as Shipped form, not inline.
   if (kind === "booked") {
     return [
       dateColumn,
       fbNameColumn,
-      codeColumn,
-      itemColumn,
+      itemCountColumn,
+      bookingRefColumn,
       amountColumn,
-      dpColumn,
+      { ...dpColumn, hideBelow: "lg" },
       balanceColumn,
-      trackingColumn,
-      orderTypeColumn,
-      actionColumn,
+      { ...orderTypeColumn, hideBelow: "xl" },
+      {
+        key: "action",
+        header: "Action",
+        className: "text-right whitespace-nowrap",
+        render: (row) => (
+          <div className="flex items-center justify-end gap-2">
+            <ShipButton
+              orderId={row.id}
+              fbName={row.fbName}
+              bookingReference={row.bookingReference}
+              related={row.shipRelated}
+            />
+            <StatusManageMenu row={row} kind={kind} />
+          </div>
+        ),
+      },
     ];
   }
 
-  // Branch Collect (COD only): the claim code stays on the row; Code and Reference go in Details.
+  // Branch Collect: the only action is CLAIMED (collects the balance as COD).
   if (kind === "branch_collect") {
     return [
       dateColumn,
       fbNameColumn,
-      itemColumn,
       amountSummaryColumn,
-      shippedDateColumn,
+      bookingRefColumn,
       trackingColumn,
-      statusColumn,
       claimCodeColumn,
-      detailsColumn((row) => [
-        {
-          heading: "Order info",
-          body: (
-            <>
-              <DetailRow label="Code">
-                <span className="break-words">{row.allCodes}</span>
-              </DetailRow>
-              <DetailRow label="Reference">
-                <span className="text-muted [overflow-wrap:anywhere]">{row.reference}</span>
-              </DetailRow>
-            </>
-          ),
-        },
-      ]),
+      {
+        key: "action",
+        header: "Action",
+        className: "text-right whitespace-nowrap",
+        render: (row) => (
+          <div className="flex items-center justify-end gap-2">
+            <ClaimButton
+              orderId={row.id}
+              fbName={row.fbName}
+              balance={row.balance}
+              bookingReference={row.bookingReference}
+              trackingNumber={row.trackingNumber}
+            />
+            <StatusManageMenu row={row} kind={kind} />
+          </div>
+        ),
+      },
     ];
   }
 
-  if (kind === "claimed") {
+  // Completed: final records with how each was settled (from the payment records).
+  if (kind === "completed") {
     return [
       dateColumn,
       fbNameColumn,
-      phoneColumn,
-      addressColumn,
-      itemColumn,
-      qtyColumn,
+      { ...itemCountColumn, hideBelow: "md" },
       amountColumn,
-      orderTypeColumn,
-      statusColumn,
+      {
+        key: "totalPaid",
+        header: "Total Paid",
+        className: "text-right whitespace-nowrap",
+        hideBelow: "md",
+        render: (row) => formatCurrency(row.totalPaid),
+      },
+      {
+        key: "settlement",
+        header: "Payment",
+        className: "whitespace-nowrap",
+        render: (row) => <SettlementBadge settlement={row.settlement} balance={row.balance} />,
+      },
+      { ...bookingRefColumn, hideBelow: "lg" },
+      { ...trackingColumn, hideBelow: "lg", render: (row) => <span className="font-mono text-xs">{row.trackingNumber ?? "—"}</span> },
+      { ...orderTypeColumn, hideBelow: "xl" },
       actionColumn,
     ];
   }
@@ -571,10 +616,10 @@ function buildColumns(
     return [
       dateColumn,
       fbNameColumn,
-      phoneColumn,
-      addressColumn,
+      { ...phoneColumn, hideBelow: "xl" },
+      { ...addressColumn, hideBelow: "lg" },
       itemColumn,
-      qtyColumn,
+      { ...qtyColumn, hideBelow: "sm" },
       amountColumn,
       {
         key: "rtoReason",
@@ -638,10 +683,13 @@ const CSV_BASE_HEADERS = [
   "RTO Reason",
   "RTO Notes",
   "Reference",
+  "Booking Ref No.",
   "Tracking No.",
   "Source",
   "Claim Code",
   "Status",
+  "Number of Items",
+  "Payment",
 ];
 
 function toCsvRow(row: StatusRow): (string | number)[] {
@@ -662,21 +710,14 @@ function toCsvRow(row: StatusRow): (string | number)[] {
     row.rtoReason,
     row.rtoNotes,
     row.reference,
+    row.bookingReference ?? "",
     row.trackingNumber ?? "",
     row.source === "live" ? "Live" : row.source === "chat" ? "Chat" : "",
     row.claimCode ?? "",
     isDeliveryStatus(row.deliveryStatus) ? DELIVERY_STATUS_CONFIG[row.deliveryStatus].label : row.status,
+    row.itemCount,
+    SETTLEMENT_LABELS[row.settlement],
   ];
-}
-
-/** One labelled line inside an order's Details panel. */
-function DetailRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[6.5rem_1fr] items-center gap-x-3 gap-y-1">
-      <dt className="text-[11px] font-medium text-muted">{label}</dt>
-      <dd className="min-w-0 text-foreground">{children}</dd>
-    </div>
-  );
 }
 
 /**
@@ -694,18 +735,36 @@ function expandItemRows(row: StatusRow): StatusRow[] {
   }));
 }
 
-/** Totals for the Claimed summary cards: all rows, Regular, Pasabuy, and fully paid (balance 0). */
-function summarizeClaimed(rows: StatusRow[]) {
+/** Totals for the Completed summary cards, split by how each transaction was settled. */
+function summarizeCompleted(rows: StatusRow[]) {
   const sumOf = (list: StatusRow[]) => list.reduce((total, row) => total + row.amount, 0);
-  const regular = rows.filter((row) => row.reservationType === "regular");
-  const pasabuy = rows.filter((row) => isPasabuyType(row.reservationType));
+  const fullyPaid = rows.filter((row) => row.settlement === "fully_paid");
+  const cod = rows.filter((row) => row.settlement === "cod");
+  const withBalance = rows.filter((row) => row.settlement === "with_balance");
   return {
     count: rows.length,
     amount: sumOf(rows),
-    regular: { count: regular.length, amount: sumOf(regular) },
-    pasabuy: { count: pasabuy.length, amount: sumOf(pasabuy) },
-    fullyPaid: rows.filter((row) => row.balance === 0).length,
+    fullyPaid: { count: fullyPaid.length, amount: sumOf(fullyPaid) },
+    cod: { count: cod.length, amount: sumOf(cod) },
+    withBalance: { count: withBalance.length, amount: withBalance.reduce((t, r) => t + r.balance, 0) },
   };
+}
+
+const SETTLEMENT_CLASS: Record<Settlement, string> = {
+  fully_paid: "border-success/30 bg-success/10 text-success",
+  cod: "border-amber-400/30 bg-amber-400/10 text-amber-300",
+  with_balance: "border-danger/30 bg-danger/10 text-danger",
+};
+
+function SettlementBadge({ settlement, balance }: { settlement: Settlement; balance: number }) {
+  return (
+    <span
+      className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${SETTLEMENT_CLASS[settlement]}`}
+      title={settlement === "with_balance" ? `Balance still due: ${formatCurrency(balance)}` : undefined}
+    >
+      {SETTLEMENT_LABELS[settlement]}
+    </span>
+  );
 }
 
 /** Shared list view for the Paid, Shipped, Claimed, Cancelled, RTO, and Branch Collect pages. */
@@ -713,6 +772,13 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
   const meta = META[kind];
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q : undefined;
+  // Result of an action done on another page (e.g. booking from View Order → back to Paid).
+  const notice = typeof params.notice === "string" ? params.notice.slice(0, 300) : null;
+  const dismissParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (key !== "notice" && typeof value === "string") dismissParams.set(key, value);
+  }
+  const dismissHref = `${PAGE_PATHS[kind]}${dismissParams.size > 0 ? `?${dismissParams.toString()}` : ""}`;
   const sort = readSortParams<StatusSortKey>(params, SORT_KEYS, { key: "fbName", dir: "asc" });
 
   let orders: Order[] | null = null;
@@ -721,10 +787,13 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
   try {
     if (kind === "paid") {
       orders = await fetchPaidPageOrders({ q });
-    } else if (kind === "branch_collect") {
-      // COD orders carrying the Branch Collect label. Cancelled ones are not collected.
-      const codOrders = await fetchOrders({ cod: true, deliveryStatus: "branch_collect", q });
-      orders = codOrders.filter((order) => order.status !== "cancelled");
+    } else if (kind === "completed") {
+      // Final records: fully paid orders marked Completed + claimed Branch Collect orders.
+      const [completed, claimed] = await Promise.all([
+        fetchOrders({ status: "completed", q }),
+        fetchOrders({ status: "claimed", q }),
+      ]);
+      orders = [...completed, ...claimed];
     } else {
       orders = await fetchOrders({ status: kind, q });
     }
@@ -732,7 +801,7 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
     dbError = describeDbError(error);
   }
 
-  // Claimed page filters (Regular / Pasabuy, and a date range). Other pages ignore them.
+  // Completed page filters (Regular / Pasabuy, and a date range). Other pages ignore them.
   const rawType = typeof params.type === "string" ? params.type : "";
   const typeFilter: TypeFilter = (TYPE_FILTERS as readonly string[]).includes(rawType)
     ? (rawType as TypeFilter)
@@ -740,9 +809,14 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
   const from = typeof params.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? params.from : "";
   const to = typeof params.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? params.to : "";
 
-  const allRows = (orders ?? []).map((order) => buildRow(order, kind));
+  const allRows = (orders ?? []).map((order) => {
+    const row = buildRow(order, kind);
+    // Booked: the same parcel's other entries (same customer + booking ref) can ship together.
+    if (kind === "booked") row.shipRelated = shippingCompanions(order, orders ?? []);
+    return row;
+  });
   const visibleRows =
-    kind !== "claimed"
+    kind !== "completed"
       ? allRows
       : allRows.filter((row) => {
           // "Pasabuy" includes Pasabuy COD; "Regular" is only the plain Regular type.
@@ -766,7 +840,7 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
             : row.fbName,
     sort.dir
   );
-  const summary = kind === "claimed" ? summarizeClaimed(rows) : null;
+  const summary = kind === "completed" ? summarizeCompleted(rows) : null;
   const bulkActions = BULK_ACTIONS[kind];
   const baseColumns = buildColumns(kind, meta.dateLabel, sort);
   const columns: Column<StatusRow>[] =
@@ -789,7 +863,8 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
   const tableColumns: Column<StatusRow>[] = columns.map((column) =>
     ITEM_COLUMN_KEYS.includes(column.key) ? column : { ...column, spanGroup: true }
   );
-  const tableRows = rows.flatMap(expandItemRows);
+  const showsItemColumns = columns.some((column) => ITEM_COLUMN_KEYS.includes(column.key));
+  const tableRows = showsItemColumns ? rows.flatMap(expandItemRows) : rows;
 
   return (
     <div className="space-y-6">
@@ -808,27 +883,40 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
         }
       />
 
+      {notice ? (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-400"
+        >
+          <span>{notice}</span>
+          <Link href={dismissHref} replace scroll={false} aria-label="Dismiss" className="rounded px-1 opacity-70 hover:opacity-100">
+            ✕
+          </Link>
+        </div>
+      ) : null}
+
       {summary ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
-            label="Claimed orders"
+            label="Completed transactions"
             value={summary.count.toLocaleString("en-US")}
             hint={`${formatCurrency(summary.amount)} total`}
           />
           <StatCard
-            label="Regular"
-            value={summary.regular.count.toLocaleString("en-US")}
-            hint={formatCurrency(summary.regular.amount)}
-          />
-          <StatCard
-            label="Pasabuy"
-            value={summary.pasabuy.count.toLocaleString("en-US")}
-            hint={formatCurrency(summary.pasabuy.amount)}
-          />
-          <StatCard
-            label="Fully paid (balance ₱0)"
-            value={summary.fullyPaid.toLocaleString("en-US")}
+            label="Fully Paid"
+            value={summary.fullyPaid.count.toLocaleString("en-US")}
+            hint={formatCurrency(summary.fullyPaid.amount)}
             variant="success"
+          />
+          <StatCard
+            label="COD (collected at branch)"
+            value={summary.cod.count.toLocaleString("en-US")}
+            hint={formatCurrency(summary.cod.amount)}
+          />
+          <StatCard
+            label="With balance (needs attention)"
+            value={summary.withBalance.count.toLocaleString("en-US")}
+            hint={summary.withBalance.count > 0 ? `${formatCurrency(summary.withBalance.amount)} still due` : "None"}
           />
         </div>
       ) : null}
@@ -839,7 +927,7 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
           <CardDescription>{q ? `Filtered by “${q}”.` : meta.description}</CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-0">
-          {kind === "claimed" ? (
+          {kind === "completed" ? (
             <form method="get" className="flex flex-wrap items-end gap-3 px-5 pb-4">
               {q ? <input type="hidden" name="q" value={q} /> : null}
               <input type="hidden" name="sort" value={sort.key} />
@@ -867,7 +955,7 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
               </div>
               <Button type="submit">Apply</Button>
               <Link
-                href="/orders/claimed"
+                href="/orders/completed"
                 className="inline-flex h-10 items-center rounded-lg px-3 text-sm text-muted transition-colors hover:text-foreground"
               >
                 Reset
@@ -880,7 +968,16 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
             </div>
           ) : (
             <SelectionProvider ids={rows.map((row) => row.id)}>
-              {bulkActions.length > 0 ? <BulkActionBar actions={bulkActions} /> : null}
+              {bulkActions.length > 0 ? (
+                <BulkActionBar
+                  actions={bulkActions}
+                  bookingEntries={
+                    bulkActions.includes("book")
+                      ? Object.fromEntries(rows.map((row) => [row.id, { fbName: row.fbName, label: row.itemName }]))
+                      : undefined
+                  }
+                />
+              ) : null}
               <DataTable
                 columns={tableColumns}
                 rows={tableRows}

@@ -96,7 +96,7 @@ describe("invoice transaction and status labels", () => {
       payments: [{ kind: "downpayment", amount: 250 }],
     });
     expect(getInvoiceTransactionLabel(order)).toBe("PASABUY");
-    expect(getInvoiceStatusLabel(order)).toBe("Partial Payment");
+    expect(getInvoiceStatusLabel(order)).toBe("Paid with Balance");
   });
 
   it("labels unpaid Pasabuy with a remaining balance as PASABUY", () => {

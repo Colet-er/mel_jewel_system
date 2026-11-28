@@ -4,7 +4,8 @@ import type { UserRole } from "@/types";
  * Central permission matrix.
  * - developer & owner: Full access to all modules, including commissions and financial reports.
  * - admin & staff: Operational access (orders, products, customers), but NO access to commissions or financial reports.
- * - viewer: Read-only access to products.
+ * - viewer: Read-only access to products, plus editing existing orders.
+ * - Every role may edit existing orders ("orders:edit"; database: can_edit_orders(), migration 0034).
  */
 export type Permission =
   | "orders:create"
@@ -62,7 +63,7 @@ const PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "customers:manage",
     "products:view",
   ],
-  viewer: ["products:view"],
+  viewer: ["orders:edit", "products:view"],
 };
 
 export function hasPermission(

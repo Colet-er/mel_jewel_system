@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, BadgeCheck, CheckCircle2, Truck, X } from "lucide-react";
+import { Ban, BadgeCheck, CheckCircle2, ClipboardList, Truck, X } from "lucide-react";
 import {
   cancelSelectedOrders,
   claimSelectedOrders,
@@ -11,6 +11,7 @@ import {
 } from "@/app/(dashboard)/orders/reserved/actions";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { BulkBookingDialog, type BulkBookingEntry } from "@/components/orders/workflow-dialogs";
 
 /**
  * Row selection for the server-rendered status tables. The table itself stays
@@ -98,10 +99,11 @@ export function RowCheckbox({ id, label }: { id: string; label: string }) {
   );
 }
 
-export type BulkAction = "cancel" | "ship" | "claim";
+/** "book" opens the Booking Information form (a booking ref is required per customer). */
+export type BulkAction = "book" | "cancel" | "ship" | "claim";
 
 const ACTIONS: Record<
-  BulkAction,
+  Exclude<BulkAction, "book">,
   {
     label: string;
     icon: ReactNode;
@@ -141,8 +143,22 @@ const ACTIONS: Record<
   },
 };
 
+const BOOK_BUTTON = {
+  label: "Book Selected",
+  icon: <ClipboardList className="h-4 w-4" aria-hidden />,
+  variant: "primary" as const,
+};
+
 /** Bar shown above the table while rows are selected. */
-export function BulkActionBar({ actions }: { actions: BulkAction[] }) {
+export function BulkActionBar({
+  actions,
+  bookingEntries = {},
+}: {
+  actions: BulkAction[];
+  /** id → FB Name / items, for the Book Selected form. */
+  bookingEntries?: Record<string, Omit<BulkBookingEntry, "id">>;
+}) {
+  const [bookingIds, setBookingIds] = useState<string[] | null>(null);
   const router = useRouter();
   const confirm = useConfirm();
   const { selected, clear } = useSelection();
@@ -152,6 +168,11 @@ export function BulkActionBar({ actions }: { actions: BulkAction[] }) {
   async function runAction(action: BulkAction) {
     const ids = Array.from(selected);
     if (ids.length === 0 || isPending) return;
+    if (action === "book") {
+      setNotice(null);
+      setBookingIds(ids);
+      return;
+    }
     const config = ACTIONS[action];
     const ok = await confirm({
       title: config.title,
@@ -191,18 +212,15 @@ export function BulkActionBar({ actions }: { actions: BulkAction[] }) {
       {selected.size > 0 ? (
         <div className="flex flex-wrap items-center gap-3 border-y border-white/[0.07] bg-white/[0.03] px-5 py-3">
           <span className="text-sm text-muted">{selected.size} selected</span>
-          {actions.map((action) => (
-            <Button
-              key={action}
-              size="sm"
-              variant={ACTIONS[action].variant}
-              onClick={() => runAction(action)}
-              disabled={isPending}
-            >
-              {ACTIONS[action].icon}
-              {ACTIONS[action].label}
-            </Button>
-          ))}
+          {actions.map((action) => {
+            const config = action === "book" ? BOOK_BUTTON : ACTIONS[action];
+            return (
+              <Button key={action} size="sm" variant={config.variant} onClick={() => runAction(action)} disabled={isPending}>
+                {config.icon}
+                {config.label}
+              </Button>
+            );
+          })}
           <button
             type="button"
             onClick={clear}
@@ -212,6 +230,17 @@ export function BulkActionBar({ actions }: { actions: BulkAction[] }) {
             Clear selection
           </button>
         </div>
+      ) : null}
+
+      {bookingIds ? (
+        <BulkBookingDialog
+          entries={bookingIds.map((id) => ({ id, fbName: bookingEntries[id]?.fbName ?? "—", label: bookingEntries[id]?.label ?? "" }))}
+          onClose={() => setBookingIds(null)}
+          onDone={(result) => {
+            if (result.booked > 0) clear();
+            setNotice({ text: result.message, tone: result.failed > 0 ? "warn" : "ok" });
+          }}
+        />
       ) : null}
 
       {notice ? (

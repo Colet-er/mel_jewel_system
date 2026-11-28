@@ -351,8 +351,8 @@ export function AccountManager({
           </div>
 
           {/* User Table */}
-          <div className="rounded-2xl border border-white/[0.08] bg-card/60 backdrop-blur-sm">
-            <table className="w-full text-left text-xs sm:text-sm">
+          <div className="fit-wrap rounded-2xl border border-white/[0.08] bg-card/60 backdrop-blur-sm">
+            <table className="fit-table stack-640 text-left text-xs sm:text-sm">
               <thead className="border-b border-white/[0.08] bg-white/[0.02]">
                 <tr>
                   {[
@@ -455,8 +455,8 @@ export function AccountManager({
           </div>
 
           {/* Activity Logs Table */}
-          <div className="rounded-2xl border border-white/[0.08] bg-card/60 backdrop-blur-sm">
-            <table className="w-full text-left text-xs sm:text-sm">
+          <div className="fit-wrap rounded-2xl border border-white/[0.08] bg-card/60 backdrop-blur-sm">
+            <table className="fit-table stack-640 text-left text-xs sm:text-sm">
               <thead className="border-b border-white/[0.08] bg-white/[0.02]">
                 <tr>
                   {[
@@ -485,27 +485,27 @@ export function AccountManager({
                 ) : (
                   filteredLogs.map((log) => (
                     <tr key={log.id} className="transition-colors hover:bg-white/[0.02]">
-                      <td className="whitespace-nowrap px-4 py-3.5 text-xs text-muted">
+                      <td data-label="Timestamp" className="whitespace-nowrap px-4 py-3.5 text-xs text-muted">
                         <div className="flex items-center gap-1.5">
                           <Clock className="h-3.5 w-3.5 text-muted/70" />
                           <span suppressHydrationWarning>{log.createdAt}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3.5">
+                      <td data-label="FB Name" className="px-3 py-3.5">
                         {log.fbName ? (
                           <FbNameInvoiceLink orderId={log.orderId} fbName={log.fbName} />
                         ) : (
                           <span className="text-muted italic">None</span>
                         )}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td data-label="Status Transition" className="px-4 py-3.5">
                         <div className="flex items-center gap-2">
                           <StatusBadge status={log.fromStatus || "new"} />
                           <ArrowRight className="h-3.5 w-3.5 text-muted" />
                           <StatusBadge status={log.toStatus} />
                         </div>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td data-label="Action By" className="px-4 py-3.5">
                         {log.changedBy ? (
                           <div>
                             <div className="flex items-center gap-1.5">
@@ -524,7 +524,7 @@ export function AccountManager({
                           <span className="text-xs italic text-muted">System / Auto</span>
                         )}
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-muted">
+                      <td data-label="Notes / Details" className="px-4 py-3.5 text-xs text-muted">
                         {log.notes ? (
                           <span className="rounded-md bg-elevated px-2 py-1 text-foreground/90">
                             {log.notes}
@@ -691,7 +691,7 @@ function AccountRow({
 
   return (
     <tr className="border-b border-white/[0.04] last:border-0 hover:bg-white/[0.02]">
-      <td className="px-4 py-4">
+      <td data-label="User" className="px-4 py-4">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary/30 to-primary/10 text-xs font-bold text-pink-light ring-1 ring-white/10">
             {initials || "U"}
@@ -710,7 +710,7 @@ function AccountRow({
           </div>
         </div>
       </td>
-      <td className="px-4 py-4">
+      <td data-label="Role" className="px-4 py-4">
         <div className="flex items-center gap-2">
           <select
             value={role}
@@ -736,8 +736,8 @@ function AccountRow({
           )}
         </div>
       </td>
-      <td suppressHydrationWarning className="px-4 py-4 text-xs text-muted">{account.createdAt}</td>
-      <td className="px-4 py-4 text-xs text-muted">
+      <td data-label="Created" suppressHydrationWarning className="px-4 py-4 text-xs text-muted">{account.createdAt}</td>
+      <td data-label="Email Status" className="px-4 py-4 text-xs text-muted">
         <span
           className={cn(
             "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold",
@@ -749,8 +749,8 @@ function AccountRow({
           {account.confirmedAt}
         </span>
       </td>
-      <td suppressHydrationWarning className="px-4 py-4 text-xs text-muted">{account.lastSignInAt}</td>
-      <td className="px-4 py-4">
+      <td data-label="Last Sign-In" suppressHydrationWarning className="px-4 py-4 text-xs text-muted">{account.lastSignInAt}</td>
+      <td data-label="Actions" className="px-4 py-4">
         <div className="relative inline-flex items-center gap-1.5">
           {/* Floating Edit Action Button */}
           <Button

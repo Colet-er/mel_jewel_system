@@ -38,19 +38,22 @@ const COLUMNS: Column<Order>[] = [
   {
     key: "items",
     header: "Items",
+    hideBelow: "sm",
     render: (row) =>
       (row.items ?? []).reduce((sum, item) => sum + item.quantity, 0).toLocaleString("en-US"),
   },
   {
     key: "total",
     header: "Total",
-    render: (row) => formatCurrency(Number(row.total_amount)),
+    // Grand total (items − discount + shipping), the same figure every other page shows.
+    render: (row) => formatCurrency(Number(row.total_amount) + Number(row.shipping_fee ?? 0)),
     className: "text-right whitespace-nowrap",
   },
   {
     key: "order_type",
     header: "Order Type",
     className: "whitespace-nowrap",
+    hideBelow: "md",
     render: (row) => formatReservationType(row.reservation_type),
   },
   {
@@ -73,7 +76,7 @@ function toCsvRow(order: Order): (string | number)[] {
     order.customer?.fb_name ?? "",
     order.status,
     (order.items ?? []).reduce((sum, item) => sum + item.quantity, 0),
-    Number(order.total_amount),
+    Number(order.total_amount) + Number(order.shipping_fee ?? 0),
     formatDate(order.created_at),
   ];
 }

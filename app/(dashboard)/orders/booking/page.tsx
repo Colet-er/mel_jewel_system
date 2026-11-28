@@ -1,8 +1,8 @@
 import { StatusOrdersView } from "@/components/orders/status-orders-view";
 
-export const metadata = { title: "Booking" };
+export const metadata = { title: "Booked" };
 
-/** Orders booked with a courier: add the tracking no., then Mark as Shipped. */
+/** BOOKED: orders booked in LBC (booking ref saved). Mark as Shipped asks for the tracking no. */
 export default function BookingOrdersPage({
   searchParams,
 }: {

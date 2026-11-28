@@ -7,7 +7,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { ExportButton } from "@/components/filters/export-button";
-import { MonthYearFilter } from "@/components/filters/month-year-filter";
+import { DateFilter } from "@/components/filters/date-filter";
+import { formatDate } from "@/lib/utils/format";
+import { parseDayParam } from "@/lib/utils/date-filter";
 import { SearchInput } from "@/components/filters/search-input";
 import {
   ReservedItemsTable,
@@ -18,7 +20,7 @@ import { AddReservationButton } from "@/components/orders/add-reservation-button
 import { ImportReservationsButton } from "@/components/orders/import-reservations-button";
 
 interface ReservedItemsPageProps {
-  searchParams: Promise<{ q?: string; month?: string; year?: string }>;
+  searchParams: Promise<{ q?: string; date?: string }>;
 }
 
 export const metadata = { title: "Reserved Items" };
@@ -88,16 +90,15 @@ function buildSummary(rows: ReservedItemRow[], amountToPay: number): ReservedSum
 
 export default async function ReservedItemsPage({ searchParams }: ReservedItemsPageProps) {
   const params = await searchParams;
-  const now = new Date();
-  const month = clampInt(params.month, 1, 12, now.getMonth() + 1);
-  const year = clampInt(params.year, now.getFullYear() - 10, now.getFullYear() + 1, now.getFullYear());
+  // No date selected = all reservation dates.
+  const date = parseDayParam(params.date) ?? undefined;
   const q = params.q?.trim() || undefined;
 
   let orders: Order[] | null = null;
   let dbError: { title: string; description: string } | null = null;
 
   try {
-    orders = await fetchOrders({ status: "reserved", month, year, q });
+    orders = await fetchOrders({ status: "reserved", date, q });
   } catch (error) {
     dbError = describeDbError(error);
   }
@@ -124,13 +125,13 @@ export default async function ReservedItemsPage({ searchParams }: ReservedItemsP
     <div className="space-y-6">
       <PageHeader
         title="RESERVED ITEMS"
-        description={`Reserved orders for the selected period.`}
+        description={date ? `Reservations made on ${formatDate(`${date}T12:00:00+08:00`)}.` : "All open reservations."}
         actions={
           <>
-            <MonthYearFilter month={month} year={year} />
-            <SearchInput placeholder="Search reservations…" />
+            <DateFilter value={date ?? null} />
+            <SearchInput placeholder="Code, item, FB name, customer, status…" className="w-full sm:w-auto" />
             <ExportButton
-              filename={`reserved-items-${year}-${String(month).padStart(2, "0")}.csv`}
+              filename={`reserved-items-${date ?? "all"}.csv`}
               headers={[
                 "Reserve Date",
                 "Order Type",
@@ -152,7 +153,9 @@ export default async function ReservedItemsPage({ searchParams }: ReservedItemsP
           <div>
             <CardTitle>Reserved Items</CardTitle>
             <CardDescription>
-              {q ? `Filtered by “${q}”.` : "Select reservations to mark them as paid or archive them."}
+              {q || date
+                ? `${rows.length} result${rows.length === 1 ? "" : "s"}${q ? ` for “${q}”` : ""}${date ? ` on ${formatDate(`${date}T12:00:00+08:00`)}` : ""}.`
+                : "Select reservations to record a payment, cancel, or archive them."}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -172,7 +175,11 @@ export default async function ReservedItemsPage({ searchParams }: ReservedItemsP
               empty={
                 <EmptyState
                   title="No reserved items"
-                  description="No reservations recorded for this period. Try a different month/year or clear the search."
+                  description={
+                    q || date
+                      ? "No reservations match this search/date. Clear the date or search to see all reservations."
+                      : "No open reservations yet."
+                  }
                 />
               }
             />
@@ -181,16 +188,4 @@ export default async function ReservedItemsPage({ searchParams }: ReservedItemsP
       </Card>
     </div>
   );
-}
-
-function clampInt(
-  raw: string | undefined,
-  min: number,
-  max: number,
-  fallback: number
-): number {
-  if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (Number.isNaN(parsed)) return fallback;
-  return Math.min(Math.max(parsed, min), max);
 }

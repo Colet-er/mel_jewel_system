@@ -1,7 +1,8 @@
-import type { HTMLAttributes } from "react";
+import type { ComponentProps, HTMLAttributes } from "react";
 import { cn } from "@/lib/utils/cn";
 
-export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+/** `ref` is a regular prop in React 19, so it reaches the div. */
+export function Card({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       className={cn("rounded-xl border border-border bg-card shadow-xs", className)}

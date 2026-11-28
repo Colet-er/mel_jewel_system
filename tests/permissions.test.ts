@@ -55,11 +55,21 @@ describe("hasPermission", () => {
     expect(hasPermission("viewer", "reports:export")).toBe(false);
     expect(hasPermission("viewer", "commissions:manage")).toBe(false);
     expect(hasPermission("viewer", "orders:create")).toBe(false);
+    expect(hasPermission("viewer", "orders:cancel")).toBe(false);
+    expect(hasPermission("viewer", "payments:record")).toBe(false);
     expect(hasPermission("viewer", "customers:manage")).toBe(false);
   });
 
   it("denies everything without a role", () => {
     expect(hasPermission(null, "reports:view")).toBe(false);
     expect(hasPermission(undefined, "products:view")).toBe(false);
+  });
+});
+
+describe("order editing", () => {
+  it("is allowed for every role", () => {
+    for (const role of ["developer", "owner", "admin", "staff", "viewer"] as const) {
+      expect(hasPermission(role, "orders:edit")).toBe(true);
+    }
   });
 });

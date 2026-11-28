@@ -103,7 +103,9 @@ export function CustomersTable({ customers, q }: CustomersTableProps) {
         <div>
           <h2 className="text-lg font-semibold text-foreground">Customer Directory</h2>
           <p className="mt-1 text-sm text-muted">
-            {q ? `Filtered by “${q}”.` : `Showing ${customers.length} customer${customers.length === 1 ? "" : "s"} on file.`}
+            {q
+              ? `${customers.length} customer${customers.length === 1 ? "" : "s"} matching “${q}” (name, FB name, phone, or address).`
+              : `Showing ${customers.length} customer${customers.length === 1 ? "" : "s"} on file.`}
           </p>
         </div>
         <AddCustomerButton onSuccess={(msg) => setNotice(msg)} />
@@ -174,8 +176,8 @@ export function CustomersTable({ customers, q }: CustomersTableProps) {
           />
         </div>
       ) : (
-        <div className="w-full rounded-b-2xl">
-          <table className="w-full text-left text-xs sm:text-sm">
+        <div className="fit-wrap rounded-b-2xl">
+          <table className="fit-table stack-640 text-left text-xs sm:text-sm">
             <thead>
               <tr className="border-b border-white/[0.07] bg-white/[0.025]">
                 <th scope="col" className="w-10 px-4 py-3 sm:px-5">
@@ -188,8 +190,11 @@ export function CustomersTable({ customers, q }: CustomersTableProps) {
                     className={checkboxClass}
                   />
                 </th>
-                <th scope="col" className="px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-4">
+                <th scope="col" className="px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-sky-300 sm:px-4">
                   FB Name
+                </th>
+                <th scope="col" className="px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-4">
+                  Customer Name
                 </th>
                 <th scope="col" className="px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-4">
                   Address
@@ -197,7 +202,7 @@ export function CustomersTable({ customers, q }: CustomersTableProps) {
                 <th scope="col" className="px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-4">
                   Phone
                 </th>
-                <th scope="col" className="px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-4">
+                <th scope="col" className="hidden px-3 py-3 text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-4 lg:table-cell">
                   Added
                 </th>
                 <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted sm:px-6">
@@ -224,22 +229,25 @@ export function CustomersTable({ customers, q }: CustomersTableProps) {
                         className={checkboxClass}
                       />
                     </td>
-                    <td className="px-3 py-3.5 sm:px-4">
-                      <span className="break-words font-semibold text-foreground">
+                    <td data-label="FB Name" className="px-3 py-3.5 sm:px-4">
+                      <span className="break-words font-semibold text-sky-200">
                         {customer.fb_name || <span className="font-normal text-muted">—</span>}
                       </span>
                     </td>
-                    <td className="px-3 py-3.5 sm:px-4">
+                    <td data-label="Customer Name" className="px-3 py-3.5 sm:px-4">
+                      <span className="break-words text-foreground">{customer.name || "—"}</span>
+                    </td>
+                    <td data-label="Address" className="px-3 py-3.5 sm:px-4">
                       {customer.address ? (
-                        <div className="flex items-start gap-1.5 text-secondary" title={customer.address}>
+                        <div className="flex min-w-[9rem] max-w-[22rem] items-start gap-1.5 text-secondary" title={customer.address}>
                           <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
-                          <span className="break-words">{customer.address}</span>
+                          <span className="line-clamp-2 break-words">{customer.address}</span>
                         </div>
                       ) : (
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-3.5 text-secondary sm:px-4">
+                    <td data-label="Phone" className="whitespace-nowrap px-3 py-3.5 text-secondary sm:px-4">
                       {customer.phone ? (
                         <div className="flex items-center gap-1.5">
                           <Phone className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
@@ -249,10 +257,10 @@ export function CustomersTable({ customers, q }: CustomersTableProps) {
                         <span className="text-muted">—</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-3.5 text-muted sm:px-4">
+                    <td data-label="Added" className="hidden whitespace-nowrap px-3 py-3.5 text-muted sm:px-4 lg:table-cell">
                       {formatDate(customer.created_at)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-right sm:px-6">
+                    <td data-label="Action" className="whitespace-nowrap px-4 py-3.5 text-right sm:px-6">
                       <CustomerRowActions
                         item={customer}
                         onSuccess={(msg) => setNotice(msg)}

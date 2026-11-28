@@ -2,7 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import type { Order } from "@/types";
-import { describeDbError, fetchOrderById } from "@/lib/supabase/queries";
+import { describeDbError, fetchInvoiceGroup } from "@/lib/supabase/queries";
+import type { InvoiceGroup } from "@/lib/utils/invoice-group";
 import { formatDateTime } from "@/lib/utils/format";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,18 +31,19 @@ export default async function InvoicePage({
 }) {
   const { id } = await params;
 
-  let order: Order | null = null;
+  let group: InvoiceGroup | null = null;
   let dbError: { title: string; description: string } | null = null;
 
   try {
-    order = await fetchOrderById(id);
+    group = await fetchInvoiceGroup(id);
   } catch (error) {
     dbError = describeDbError(error);
   }
 
-  if (!dbError && !order) notFound();
+  if (!dbError && !group) notFound();
+  const order: Order | null = group?.combined ?? null;
 
-  if (dbError || !order) {
+  if (dbError || !order || !group) {
     return (
       <div className="space-y-6">
         <PageHeader
@@ -68,10 +70,14 @@ export default async function InvoicePage({
       <PageHeader
         className="invoice-actions"
         title={order.customer?.fb_name ? `Invoice · ${order.customer.fb_name}` : "Invoice"}
-        description={`Recorded ${formatDateTime(order.created_at)}.`}
+        description={
+          group.entries.length > 1
+            ? `${group.entries.length} entries for this FB Name combined · first recorded ${formatDateTime(order.created_at)}.`
+            : `Recorded ${formatDateTime(order.created_at)}.`
+        }
         actions={<BackLink />}
       />
-      <InvoiceView order={order} />
+      <InvoiceView order={order} entries={group.entries} />
     </div>
   );
 }

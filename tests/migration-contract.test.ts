@@ -215,3 +215,107 @@ describe("reservation/payment migration contract", () => {
     expect(deliveryStatusAndCancel).not.toMatch(/set status = '(shipped|claimed|rto|booked)'/);
   });
 });
+
+describe("0033 data integrity and order editing migration", () => {
+  const sql = readFileSync(
+    join(process.cwd(), "supabase", "migrations", "0033_data_integrity_and_order_editing.sql"),
+    "utf8"
+  );
+  const fn = (name: string) => {
+    const start = sql.indexOf(`create or replace function public.${name}(`);
+    expect(start, `${name} is defined`).toBeGreaterThan(-1);
+    const end = sql.indexOf("end $$;", start);
+    return sql.slice(start, end);
+  };
+
+  it("is additive only: no dropped tables/columns and no deleted orders, customers, or payments", () => {
+    expect(sql).not.toMatch(/drop table|drop column|truncate/i);
+    expect(sql).not.toMatch(/delete from public\.(orders|customers|order_payments|products)\b/i);
+    expect(sql).toContain("add column if not exists sort_order integer");
+    expect(sql).toContain("add column if not exists item_name text");
+    expect(sql).toContain("add column if not exists import_key text");
+  });
+
+  it("stores item order and line snapshots when reservations are saved", () => {
+    const insert = fn("insert_reservation_items");
+    expect(insert).toContain("with ordinality");
+    expect(insert).toContain("sort_order, item_name, item_code");
+    expect(fn("create_reservation")).toContain("perform public.insert_reservation_items(v_order_id, v_items)");
+    expect(fn("update_reservation")).toContain("perform public.insert_reservation_items(p_order_id, v_items)");
+  });
+
+  it("never re-codes a product matched by name and reuses archived codes", () => {
+    const resolve = fn("resolve_order_item_product");
+    expect(resolve).toContain("-- Never touch the sku of a product matched by name.");
+    expect(resolve).toContain("order by (p.is_active and not p.is_archived) desc");
+    expect(resolve).not.toMatch(/sku = coalesce\(v_line_code, sku\)/);
+  });
+
+  it("matches customers by FB name and never blanks saved contact details", () => {
+    const customer = fn("resolve_reservation_customer");
+    expect(customer).toContain("lower(public.clean_text(c.fb_name)) = lower(v_fb)");
+    expect(customer).toContain("phone = coalesce(v_phone, phone)");
+    expect(customer).toContain("address = coalesce(v_address, address)");
+    expect(customer).toContain("pg_advisory_xact_lock");
+  });
+
+  it("imports each reservation atomically and idempotently", () => {
+    const imp = fn("import_reservation");
+    expect(imp).toContain("pg_advisory_xact_lock(hashtext('public.orders.import_key:' || v_key))");
+    expect(imp).toContain("return query select v_existing.id, v_existing.order_number, true;");
+    expect(imp).toContain("public.create_reservation(");
+    expect(imp).toContain("set import_key = v_key, order_source = v_source");
+  });
+
+  it("guards every write RPC with the staff/admin check", () => {
+    for (const name of [
+      "create_reservation",
+      "update_reservation",
+      "import_reservation",
+      "update_order_item",
+      "delete_order_item",
+      "set_order_downpayment",
+    ]) {
+      expect(fn(name)).toContain("if not public.is_staff_or_admin() then");
+    }
+    expect(sql).toMatch(/revoke all on function public\.resolve_reservation_customer/);
+    expect(sql).toMatch(/revoke all on function public\.recalculate_order_total/);
+  });
+
+  it("recalculates totals after item edits and keeps payments consistent", () => {
+    const recalc = fn("recalculate_order_total");
+    expect(recalc).toContain("Recorded payments exceed the edited reservation total");
+    expect(recalc).toContain("perform public.sync_order_payment_status(p_order_id)");
+    expect(fn("delete_order_item")).toContain("An order must keep at least one item");
+    expect(fn("update_order_item")).toContain("Items can only be changed before the order ships");
+  });
+
+  it("edits the downpayment in place with an audit note and never touches balance payments", () => {
+    const dp = fn("set_order_downpayment");
+    expect(dp).toContain("Downpayment cannot exceed the remaining balance");
+    expect(dp).toContain("Downpayment changed from %s to %s");
+    expect(dp).toContain("op.kind = 'downpayment'");
+    expect(dp).not.toMatch(/delete from public\.order_payments/);
+  });
+
+  it("searches with the caller's row-level security", () => {
+    const search = sql.slice(sql.indexOf("create or replace function public.search_order_ids("));
+    expect(search.slice(0, 600)).toContain("security invoker");
+  });
+});
+
+describe("0034 order editing for all roles", () => {
+  const sql = readFileSync(join(process.cwd(), "supabase", "migrations", "0034_order_editing_all_roles.sql"), "utf8");
+
+  it("lets any signed-in user with a role edit, and only the editing functions change", () => {
+    expect(sql).toContain("select auth.uid() is not null and public.current_user_role() is not null;");
+    expect(sql).toContain("replace(v_def, 'public.is_staff_or_admin()', 'public.can_edit_orders()')");
+    for (const fn of ["update_reservation(", "update_order_item(", "delete_order_item(", "set_order_downpayment(", "update_order_payment(", "delete_order_payment("]) {
+      expect(sql).toContain(`'public.${fn}`);
+    }
+    for (const fn of ["create_reservation", "import_reservation", "record_order_payment", "cancel_order", "mark_order_booked", "mark_order_shipped"]) {
+      expect(sql).not.toContain(`'public.${fn}(`);
+    }
+    expect(sql).not.toMatch(/create policy|drop policy|disable row level security/i);
+  });
+});

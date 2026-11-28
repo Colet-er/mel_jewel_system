@@ -18,6 +18,14 @@ const statusConfig: Record<OrderStatus, { label: string; className: string }> = 
     label: "Shipped",
     className: "bg-success/10 text-success border-success/30",
   },
+  branch_collect: {
+    label: "Branch Collect",
+    className: "bg-emerald-300/10 text-emerald-300 border-emerald-300/30",
+  },
+  completed: {
+    label: "Completed",
+    className: "bg-violet-400/10 text-violet-300 border-violet-400/30",
+  },
   claimed: {
     label: "Claimed",
     className: "bg-primary/10 text-primary border-primary/30",

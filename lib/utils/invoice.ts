@@ -30,6 +30,8 @@ export interface InvoiceItemLine {
 
 export interface InvoiceSummary {
   customerName: string;
+  /** FB name: the primary customer/order identifier, or null when not recorded. */
+  fbName: string | null;
   date: string;
   items: InvoiceItemLine[];
   /** Item total before discounts (sum of line amounts). */
@@ -55,12 +57,42 @@ export type InvoiceTransactionLabel =
 
 export type InvoiceStatusLabel =
   | "Reserved"
-  | "Partial Payment"
+  | "Paid with Balance"
   | "Fully Paid"
   | "COD"
   | "Cancelled"
   | "Booked"
   | "Shipped";
+
+export interface ShippingDetails {
+  /** Recipient name, or null when not recorded. */
+  name: string | null;
+  phone: string | null;
+  address: string | null;
+}
+
+/** Placeholder the database uses when a reservation had neither FB nor customer name. */
+const PLACEHOLDER_NAMES = new Set(["guest customer"]);
+
+/**
+ * Recipient details for the invoice / View Order, from the order's customer
+ * record. Blank values come back as null so screens can say "Not provided"
+ * instead of showing an empty or substituted value.
+ */
+export function getShippingDetails(
+  customer: { name?: string | null; phone?: string | null; address?: string | null } | null | undefined
+): ShippingDetails {
+  const clean = (value: string | null | undefined) => {
+    const trimmed = (value ?? "").trim();
+    return trimmed === "" || trimmed === "—" ? null : trimmed;
+  };
+  const name = clean(customer?.name);
+  return {
+    name: name && !PLACEHOLDER_NAMES.has(name.toLowerCase()) ? name : null,
+    phone: clean(customer?.phone),
+    address: clean(customer?.address),
+  };
+}
 
 /** Sum of every recorded payment row — downpayments plus balances. */
 export function totalValidPayments(order: Order): number {
@@ -119,6 +151,7 @@ export function buildInvoiceSummary(order: Order): InvoiceSummary {
 
   return {
     customerName: order.customer?.name ?? "—",
+    fbName: order.customer?.fb_name?.trim() || null,
     date: formatDate(order.created_at),
     items,
     subtotal,
@@ -178,7 +211,7 @@ export function getInvoiceStatusLabel(
   if ((order.status === "paid" || paymentState === "fully-paid") && !isNotFullyPaid) {
     return "Fully Paid";
   }
-  if (paymentState === "partial") return "Partial Payment";
+  if (paymentState === "partial") return "Paid with Balance";
   return "Reserved";
 }
 
@@ -235,7 +268,7 @@ export const REGULAR_COPY_BUTTONS = [
 
 function pasabuyHeader(summary: InvoiceSummary): string {
   const lines = [
-    `Customer: ${summary.customerName}`,
+    summary.fbName ? `FB Name: ${summary.fbName}` : `Customer: ${summary.customerName}`,
     `Date: ${summary.date}`,
     ...summary.items.map(
       (item) =>

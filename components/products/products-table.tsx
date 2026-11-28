@@ -179,8 +179,8 @@ export function ProductsTable({ products, categories, empty }: ProductsTableProp
       ) : (
         <>
           {/* Desktop Table View */}
-          <div className="hidden md:block w-full">
-            <table className="w-full text-left text-xs sm:text-sm">
+          <div className="fit-wrap hidden md:block">
+            <table className="fit-table stack-800 text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-border bg-white/[0.02]">
                   <th scope="col" className="w-10 px-4 py-3 sm:px-5">

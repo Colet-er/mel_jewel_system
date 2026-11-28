@@ -86,62 +86,475 @@ a:focus-visible {
   }
 }
 
+/*
+ * Tables never scroll sideways.
+ * .fit-wrap        container around a table; its width (not the screen's)
+ *                  decides the layout, so an open sidebar is accounted for.
+ * .fit-table       fits its container: text wraps between words, long codes
+ *                  (font-mono) may break anywhere, fixed minimum widths are lifted.
+ * .stack-N         below N px of container width, each row becomes a stacked
+ *                  card: one "label: value" line per cell (label = data-label).
+ *                  N is picked from the number of columns (components/ui/data-table.tsx).
+ */
+.fit-wrap {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 100%;
+}
+
+.fit-table {
+  width: 100%;
+  max-width: 100%;
+  table-layout: auto;
+}
+
+.fit-table th,
+.fit-table td {
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-width: 0;
+}
+
+/* Wrap when needed; with enough room the browser still keeps one line. */
+.fit-table th,
+.fit-table td,
+.fit-table td * {
+  white-space: normal !important;
+}
+
+/* Long codes (booking ref, tracking no., item code) may break mid-token. */
+.fit-table .font-mono {
+  overflow-wrap: anywhere;
+}
+
+.fit-table td [class*="min-w-"],
+.fit-table th [class*="min-w-"] {
+  min-width: 0 !important;
+}
+
+.fit-table td select {
+  max-width: 11rem;
+}
+
+.fit-table td input:not([type="checkbox"]):not([type="radio"]),
+.fit-table td button {
+  max-width: 100%;
+}
+
+@container (max-width: 479px) {
+  .fit-table.stack-480,
+  .fit-table.stack-480 tbody,
+  .fit-table.stack-480 tfoot,
+  .fit-table.stack-480 tr {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-table.stack-480 thead {
+    display: none;
+  }
+
+  .fit-table.stack-480 tbody tr,
+  .fit-table.stack-480 tfoot tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem 0;
+  }
+
+  .fit-table.stack-480 td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.3rem 1rem !important;
+    text-align: right !important;
+  }
+
+  .fit-table.stack-480 td > * {
+    min-width: 0;
+  }
+
+  .fit-table.stack-480 td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    padding-top: 0.15rem;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .fit-table.stack-480 td:not([data-label]),
+  .fit-table.stack-480 td[data-label=""] {
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 639px) {
+  .fit-table.stack-640,
+  .fit-table.stack-640 tbody,
+  .fit-table.stack-640 tfoot,
+  .fit-table.stack-640 tr {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-table.stack-640 thead {
+    display: none;
+  }
+
+  .fit-table.stack-640 tbody tr,
+  .fit-table.stack-640 tfoot tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem 0;
+  }
+
+  .fit-table.stack-640 td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.3rem 1rem !important;
+    text-align: right !important;
+  }
+
+  .fit-table.stack-640 td > * {
+    min-width: 0;
+  }
+
+  .fit-table.stack-640 td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    padding-top: 0.15rem;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .fit-table.stack-640 td:not([data-label]),
+  .fit-table.stack-640 td[data-label=""] {
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 799px) {
+  .fit-table.stack-800,
+  .fit-table.stack-800 tbody,
+  .fit-table.stack-800 tfoot,
+  .fit-table.stack-800 tr {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-table.stack-800 thead {
+    display: none;
+  }
+
+  .fit-table.stack-800 tbody tr,
+  .fit-table.stack-800 tfoot tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem 0;
+  }
+
+  .fit-table.stack-800 td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.3rem 1rem !important;
+    text-align: right !important;
+  }
+
+  .fit-table.stack-800 td > * {
+    min-width: 0;
+  }
+
+  .fit-table.stack-800 td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    padding-top: 0.15rem;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .fit-table.stack-800 td:not([data-label]),
+  .fit-table.stack-800 td[data-label=""] {
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 959px) {
+  .fit-table.stack-960,
+  .fit-table.stack-960 tbody,
+  .fit-table.stack-960 tfoot,
+  .fit-table.stack-960 tr {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-table.stack-960 thead {
+    display: none;
+  }
+
+  .fit-table.stack-960 tbody tr,
+  .fit-table.stack-960 tfoot tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem 0;
+  }
+
+  .fit-table.stack-960 td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.3rem 1rem !important;
+    text-align: right !important;
+  }
+
+  .fit-table.stack-960 td > * {
+    min-width: 0;
+  }
+
+  .fit-table.stack-960 td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    padding-top: 0.15rem;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .fit-table.stack-960 td:not([data-label]),
+  .fit-table.stack-960 td[data-label=""] {
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 1119px) {
+  .fit-table.stack-1120,
+  .fit-table.stack-1120 tbody,
+  .fit-table.stack-1120 tfoot,
+  .fit-table.stack-1120 tr {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-table.stack-1120 thead {
+    display: none;
+  }
+
+  .fit-table.stack-1120 tbody tr,
+  .fit-table.stack-1120 tfoot tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem 0;
+  }
+
+  .fit-table.stack-1120 td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.3rem 1rem !important;
+    text-align: right !important;
+  }
+
+  .fit-table.stack-1120 td > * {
+    min-width: 0;
+  }
+
+  .fit-table.stack-1120 td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    padding-top: 0.15rem;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .fit-table.stack-1120 td:not([data-label]),
+  .fit-table.stack-1120 td[data-label=""] {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 767px) {
+  .fit-table.stack-sm,
+  .fit-table.stack-sm tbody,
+  .fit-table.stack-sm tfoot,
+  .fit-table.stack-sm tr {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-table.stack-sm thead {
+    display: none;
+  }
+
+  .fit-table.stack-sm tbody tr,
+  .fit-table.stack-sm tfoot tr {
+    border-bottom: 1px solid var(--color-border);
+    padding: 0.5rem 0;
+  }
+
+  .fit-table.stack-sm td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.3rem 1rem !important;
+    text-align: right !important;
+  }
+
+  .fit-table.stack-sm td > * {
+    min-width: 0;
+  }
+
+  .fit-table.stack-sm td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    max-width: 45%;
+    padding-top: 0.15rem;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .fit-table.stack-sm td:not([data-label]),
+  .fit-table.stack-sm td[data-label=""] {
+    justify-content: flex-start;
+  }
+}
+
+/* Print copy of an invoice (lib/utils/invoice-print.ts). Never shown on screen. */
+#invoice-print-root {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4;
-    margin: 12mm;
+    margin: 12mm 12mm 16mm;
+
+    /* Page numbers (browsers that support page margin boxes, e.g. Chrome 131+). */
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 8pt;
+      color: #71717a;
+    }
   }
 
+  html,
   body {
-    background: #ffffff;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
   }
 
-  body * {
-    visibility: hidden;
+  /*
+   * While an invoice is printed, only its copy is on the page. display:none
+   * (not visibility) so the hidden app takes no space and adds no blank pages.
+   */
+  html.printing-invoice body > *:not(#invoice-print-root) {
+    display: none !important;
   }
 
-  #invoice-document,
-  #invoice-document * {
-    visibility: visible;
+  html.printing-invoice #invoice-print-root {
+    display: block !important;
   }
 
-  #invoice-document {
-    position: absolute;
-    inset: 0;
-    width: 100%;
+  /* The copy flows normally: no fixed height, no clipping → extra pages as needed. */
+  .invoice-print-copy {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
     background: #ffffff;
     color: #18181b;
-    box-shadow: none;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
 
-  #invoice-document .text-foreground {
+  .invoice-print-copy,
+  .invoice-print-copy * {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  .invoice-print-copy table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse;
+  }
+
+  /* Item table header repeats at the top of every page. */
+  .invoice-print-copy thead {
+    display: table-header-group;
+  }
+
+  /* Never cut a row, image, or small block in half across pages. */
+  .invoice-print-copy tr,
+  .invoice-print-copy img,
+  .invoice-print-copy header,
+  .invoice-print-copy footer,
+  .invoice-print-copy .invoice-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Long names and addresses wrap instead of running off the page. */
+  .invoice-print-copy td,
+  .invoice-print-copy dd,
+  .invoice-print-copy p {
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+
+  .invoice-print-copy .text-foreground {
     color: #18181b;
   }
 
-  #invoice-document .text-muted {
+  .invoice-print-copy .text-muted {
     color: #5f5f69;
   }
 
-  #invoice-document .text-pink-light {
+  .invoice-print-copy .text-pink-light {
     color: #b51f60;
   }
 
+  .invoice-print-copy .invoice-actions,
   .invoice-actions {
     display: none !important;
-  }
-
-  /* When printing from the floating invoice modal, let the invoice flow on the page. */
-  .invoice-modal,
-  .invoice-modal-panel {
-    position: static !important;
-    overflow: visible !important;
-    max-height: none !important;
-    padding: 0 !important;
-    border: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    backdrop-filter: none !important;
   }
 }

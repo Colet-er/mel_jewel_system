@@ -9,7 +9,16 @@ export interface Profile {
   updated_at: string;
 }
 
-export type OrderStatus = "reserved" | "paid" | "booked" | "shipped" | "claimed" | "cancelled" | "rto";
+export type OrderStatus =
+  | "reserved"
+  | "paid"
+  | "booked"
+  | "shipped"
+  | "branch_collect"
+  | "claimed"
+  | "completed"
+  | "cancelled"
+  | "rto";
 
 export type ReservationType = "regular" | "cod" | "pasabuy" | "pasabuy_cod";
 
@@ -52,6 +61,12 @@ export interface OrderItem {
   quantity: number;
   unit_price: number;
   line_total: number;
+  /** Position within the order (0 = first). Added in migration 0033. */
+  sort_order?: number | null;
+  /** Description saved for this line (0033). Overlaid onto product.name when present. */
+  item_name?: string | null;
+  /** Code saved for this line (0033). Overlaid onto product.sku when item_name is present. */
+  item_code?: string | null;
   product?: {
     name: string;
     cost: number;
@@ -132,6 +147,12 @@ export interface Order {
   paid_at: string | null;
   booked_at?: string | null;
   tracking_number?: string | null;
+  /** Reference from the LBC booking system, entered on BOOK (0035). Not the tracking no. or claim code. */
+  booking_reference?: string | null;
+  /** When the order moved to Branch Collect (0035). */
+  branch_collect_at?: string | null;
+  /** When a fully paid shipped order was marked Completed (0035). */
+  completed_at?: string | null;
   /** Courier label (see lib/utils/delivery-status.ts). */
   delivery_status?: string | null;
   shipped_at?: string | null;
@@ -156,7 +177,7 @@ export interface Order {
   } | null;
   items?: Pick<
     OrderItem,
-    "id" | "quantity" | "unit_price" | "line_total" | "product"
+    "id" | "quantity" | "unit_price" | "line_total" | "product" | "sort_order" | "item_name" | "item_code"
   >[];
   payments?: (Pick<OrderPayment, "kind" | "amount"> & Partial<Omit<OrderPayment, "kind" | "amount">> & { evidence?: PaymentEvidence[] })[];
 }

@@ -1,4 +1,8 @@
 import type { OrderStatus, Order, Commission, MoissaniteSku, Collection } from "@/types";
+import { manilaDayRange } from "@/lib/utils/date-filter";
+import { buildInvoiceGroup, invoiceStage, invoiceStageStatuses, type InvoiceGroup } from "@/lib/utils/invoice-group";
+import { normalizeOrderItem, normalizeOrdersItems } from "@/lib/utils/order-items";
+import { statusesMatchingTerm } from "@/lib/utils/payment-status";
 import { createClient } from "./server";
 
 /** Required downpayment is this fraction of the order total. */
@@ -14,6 +18,8 @@ export interface OrdersFilter {
   cod?: boolean;
   /** Only orders with this courier/delivery label. */
   deliveryStatus?: string;
+  /** One Manila calendar day (YYYY-MM-DD). Takes precedence over month/year. */
+  date?: string;
 }
 
 export interface DashboardTotals {
@@ -90,10 +96,6 @@ function searchTerm(value: string): string {
   return value.replace(/[%,()"''\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
 }
 
-function inPredicate(column: string, ids: string[]): string | null {
-  return ids.length > 0 ? `${column}.in.(${ids.join(",")})` : null;
-}
-
 const ORDER_SELECT = `
   id,
   order_number,
@@ -106,6 +108,9 @@ const ORDER_SELECT = `
   paid_at,
   booked_at,
   tracking_number,
+  booking_reference,
+  branch_collect_at,
+  completed_at,
   delivery_status,
   shipped_at,
   claimed_at,
@@ -120,67 +125,89 @@ const ORDER_SELECT = `
   created_at,
   updated_at,
   customer:customers ( name, fb_name, phone, address ),
-  items:order_items ( id, quantity, unit_price, line_total, product:products ( name, sku, cost, category:categories ( name ) ) ),
+  items:order_items ( id, quantity, unit_price, line_total, sort_order, item_name, item_code, product:products ( name, sku, cost, category:categories ( name ) ) ),
   payments:order_payments ( id, kind, amount, payment_method, reference_number, notes, created_at, evidence:payment_evidence ( id, storage_path, mime_type ) )
 `;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Search text for the search_order_ids RPC (escaping happens in SQL). */
+function rpcSearchTerm(value: string): string {
+  return value.replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim().slice(0, 100);
+}
+
+/** IDs per `.in()` request: keeps the PostgREST URL well under its length limit. */
+const ID_CHUNK_SIZE = 150;
+
+/**
+ * Orders matching the filter. A search term is resolved by the
+ * search_order_ids RPC (item code/description, FB name, customer name, phone,
+ * order number, status label) over the whole database, not just loaded rows.
+ */
 export async function fetchOrders(filter: OrdersFilter = {}): Promise<Order[]> {
   const supabase = await createClient();
 
-  let query = supabase
-    .from("orders")
-    .select(ORDER_SELECT)
-    .is("archived_at", null)
-    .order("created_at", { ascending: false });
+  const range = filter.date
+    ? manilaDayRange(filter.date)
+    : filter.month && filter.year
+      ? monthRange(filter.year, filter.month)
+      : null;
 
-  if (filter.status) {
-    query = query.eq("status", filter.status);
-  }
-
-  if (filter.cod) {
-    query = query.in("reservation_type", ["cod", "pasabuy_cod"]);
-  }
-
-  if (filter.deliveryStatus) {
-    query = query.eq("delivery_status", filter.deliveryStatus);
-  }
-
-  if (filter.month && filter.year) {
-    const { start, end } = monthRange(filter.year, filter.month);
-    query = query.gte("created_at", start).lt("created_at", end);
-  }
-
+  let matchedIds: string[] | null = null;
   if (filter.q) {
-    const term = searchTerm(filter.q);
+    const term = rpcSearchTerm(filter.q);
     if (term) {
-      const { data: customers, error: customerError } = await supabase
-        .from("customers")
-        .select("id")
-        .or(`name.ilike.%${term}%,fb_name.ilike.%${term}%`)
+      const { data, error } = await supabase
+        .rpc("search_order_ids", {
+          p_term: term,
+          p_statuses: statusesMatchingTerm(term),
+          p_status: filter.status ?? null,
+          p_from: range?.start ?? null,
+          p_to: range?.end ?? null,
+        })
         .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
-      if (customerError) throw new Error(customerError.message);
-
-      const predicates = [
-        `order_number.ilike.%${term}%`,
-        inPredicate("customer_id", (customers ?? []).map(({ id }) => id)),
-      ].filter((predicate): predicate is string => Boolean(predicate));
-      query = query.or(predicates.join(","));
+      if (error) throw new Error(error.message);
+      matchedIds = ((data ?? []) as unknown[]).map(String);
+      if (matchedIds.length === 0) return [];
     }
   }
 
-  if (filter.limit) {
-    query = query.limit(filter.limit);
+  const buildQuery = () => {
+    let query = supabase
+      .from("orders")
+      .select(ORDER_SELECT)
+      .is("archived_at", null)
+      .order("created_at", { ascending: false });
+
+    if (filter.status) query = query.eq("status", filter.status);
+    if (filter.cod) query = query.in("reservation_type", ["cod", "pasabuy_cod"]);
+    if (filter.deliveryStatus) query = query.eq("delivery_status", filter.deliveryStatus);
+    if (range) query = query.gte("created_at", range.start).lt("created_at", range.end);
+    return query;
+  };
+
+  if (matchedIds === null) {
+    let query = buildQuery();
+    if (filter.limit) query = query.limit(filter.limit);
+    const { data, error } = await query.abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+    if (error) throw new Error(error.message);
+    return normalizeOrdersItems((data ?? []) as unknown as Order[]);
   }
 
-  const { data, error } = await query.abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
-
-  if (error) {
-    throw new Error(error.message);
+  const chunks: string[][] = [];
+  for (let i = 0; i < matchedIds.length; i += ID_CHUNK_SIZE) {
+    chunks.push(matchedIds.slice(i, i + ID_CHUNK_SIZE));
   }
-
-  return (data ?? []) as unknown as Order[];
+  const results = await Promise.all(
+    chunks.map((ids) => buildQuery().in("id", ids).abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS)))
+  );
+  const merged: Order[] = [];
+  for (const { data, error } of results) {
+    if (error) throw new Error(error.message);
+    merged.push(...((data ?? []) as unknown as Order[]));
+  }
+  merged.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+  return normalizeOrdersItems(filter.limit ? merged.slice(0, filter.limit) : merged);
 }
 
 /**
@@ -271,7 +298,7 @@ export async function fetchPendingDownpaymentOrders(filter?: {
     throw new Error(error.message);
   }
 
-  const orders = (data ?? []) as unknown as Order[];
+  const orders = normalizeOrdersItems((data ?? []) as unknown as Order[]);
   // Reservations with any payment live on the Paid page now.
   return orders.filter((order) => !hasRecordedPayment(order));
 }
@@ -284,6 +311,8 @@ export interface OrderStatusCounts {
   cancelled: number;
   rto: number;
   booked: number;
+  branch_collect: number;
+  completed: number;
 }
 
 /** Count of non-archived orders per status using lightweight head queries. */
@@ -293,7 +322,7 @@ export async function fetchOrderStatusCounts(filter?: {
 }): Promise<OrderStatusCounts> {
   const supabase = await createClient();
 
-  const statuses = ["reserved", "paid", "shipped", "claimed", "cancelled", "rto", "booked"] as const;
+  const statuses = ["reserved", "paid", "shipped", "claimed", "cancelled", "rto", "booked", "branch_collect", "completed"] as const;
 
   const counts = await Promise.all(
     statuses.map(async (status) => {
@@ -345,6 +374,8 @@ export async function fetchOrderStatusCounts(filter?: {
     cancelled: counts[4],
     rto: counts[5],
     booked: counts[6],
+    branch_collect: counts[7],
+    completed: counts[8],
   };
 }
 
@@ -385,7 +416,49 @@ export async function fetchOrderById(id: string): Promise<Order | null> {
     throw new Error(error.message);
   }
 
-  return (data ?? null) as unknown as Order | null;
+  return data ? normalizeOrderItem(data as unknown as Order) : null;
+}
+
+/**
+ * The invoice for one entry: every non-archived entry with the same FB Name at
+ * the same stage (see lib/utils/invoice-group.ts). The database query is only
+ * a coarse pre-filter; buildInvoiceGroup applies the exact rule, so another
+ * customer's orders can never be included.
+ */
+export async function fetchInvoiceGroup(orderId: string): Promise<InvoiceGroup | null> {
+  const primary = await fetchOrderById(orderId);
+  if (!primary) return null;
+
+  const fbName = primary.customer?.fb_name?.trim();
+  if (!fbName || primary.status === "cancelled") return buildInvoiceGroup(primary, []);
+
+  const supabase = await createClient();
+  // Words joined by % so different spacing still matches; LIKE wildcards in the name are escaped.
+  const pattern = fbName
+    .split(/\s+/)
+    .map((word) => word.replace(/[\\%_]/g, (ch) => `\\${ch}`))
+    .join("%");
+  const { data: customers, error: customerError } = await supabase
+    .from("customers")
+    .select("id")
+    .ilike("fb_name", pattern)
+    .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+  if (customerError) throw new Error(customerError.message);
+
+  const customerIds = (customers ?? []).map((customer) => String(customer.id));
+  if (customerIds.length === 0) return buildInvoiceGroup(primary, []);
+
+  const { data, error } = await supabase
+    .from("orders")
+    .select(ORDER_SELECT)
+    .is("archived_at", null)
+    .in("customer_id", customerIds.slice(0, 100))
+    .in("status", invoiceStageStatuses(invoiceStage(primary.status)))
+    .order("created_at", { ascending: true })
+    .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+  if (error) throw new Error(error.message);
+
+  return buildInvoiceGroup(primary, normalizeOrdersItems((data ?? []) as unknown as Order[]));
 }
 
 // ============================================================
@@ -415,6 +488,9 @@ const COMMISSION_SELECT = `
       quantity,
       unit_price,
       line_total,
+      sort_order,
+      item_name,
+      item_code,
       product:products ( name, sku )
     )
   )
@@ -451,7 +527,11 @@ export async function fetchCommissions(filter: CommissionFilter = {}): Promise<C
     throw new Error(error.message);
   }
 
-  return (data ?? []) as unknown as Commission[];
+  return ((data ?? []) as unknown as Commission[]).map((commission) =>
+    commission.related_order
+      ? { ...commission, related_order: normalizeOrderItem(commission.related_order) }
+      : commission
+  );
 }
 
 export interface CommissionSummary {

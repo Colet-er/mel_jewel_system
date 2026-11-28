@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { describeDbError } from "@/lib/supabase/queries";
 import { formatDate } from "@/lib/utils/format";
+import { buildCustomerSearchFilter } from "@/lib/utils/customer-search";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
@@ -31,8 +32,10 @@ export default async function CustomersPage({
       .eq("is_archived", false)
       .order("created_at", { ascending: false });
 
-    if (q) {
-      query = query.or(`name.ilike.%${q}%,fb_name.ilike.%${q}%,address.ilike.%${q}%,phone.ilike.%${q}%`);
+    // Server-side search over every customer: name, FB name, phone, address.
+    const searchFilter = q ? buildCustomerSearchFilter(q) : null;
+    if (searchFilter) {
+      query = query.or(searchFilter);
     }
 
     const { data, error } = await query;
@@ -49,7 +52,7 @@ export default async function CustomersPage({
         description="View and manage customer contact and shipping details."
         actions={
           <>
-            <SearchInput placeholder="Search customers…" />
+            <SearchInput placeholder="Name, FB name, phone, address…" className="w-full sm:w-auto" />
             <ExportButton
               filename="customers.csv"
               headers={CSV_HEADERS}

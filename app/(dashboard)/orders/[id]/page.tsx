@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import type { Order } from "@/types";
-import { describeDbError, fetchOrderById } from "@/lib/supabase/queries";
-import { formatDateTime } from "@/lib/utils/format";
+import { describeDbError, fetchInvoiceGroup } from "@/lib/supabase/queries";
+import type { InvoiceGroup } from "@/lib/utils/invoice-group";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
@@ -27,20 +27,22 @@ function BackLink() {
 export default async function OrderDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  let order: Order | null = null;
+  let group: InvoiceGroup | null = null;
   let dbError: { title: string; description: string } | null = null;
 
   try {
-    order = await fetchOrderById(id);
+    group = await fetchInvoiceGroup(id);
   } catch (error) {
     dbError = describeDbError(error);
   }
 
-  if (!dbError && !order) {
+  if (!dbError && !group) {
     notFound();
   }
+  // This entry on its own (summary card) and its FB Name's combined invoice.
+  const order: Order | null = group?.primary ?? null;
 
-  if (dbError || !order) {
+  if (dbError || !order || !group) {
     return (
       <div className="space-y-6">
         <PageHeader
@@ -64,13 +66,13 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ i
     <div className="space-y-6">
       <PageHeader
         title={order.customer?.fb_name ? `Order · ${order.customer.fb_name}` : "Order Details"}
-        description={`Recorded ${formatDateTime(order.created_at)}.`}
         actions={<BackLink />}
       />
 
-      <OrderSummaryCard order={order} />
+      {/* "Recorded" and "Date" were the same created_at value; the card shows it once as Order Date. */}
+      <OrderSummaryCard order={order} relatedEntries={group.entries} />
 
-      <InvoiceView order={order} />
+      <InvoiceView order={group.combined} entries={group.entries} />
     </div>
   );
 }
