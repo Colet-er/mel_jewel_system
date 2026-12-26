@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { SortHeaderButton } from "@/components/ui/sort-header";
 import { sortRows, type SortDir } from "@/lib/utils/sort";
 import { flattenOrderItems, markFirstOfOrder, type FlatItem } from "@/lib/utils/item-rows";
+import { fbNameKey, groupIdsOf } from "@/lib/utils/fb-name-group";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   ReservationFormModal,
@@ -179,13 +180,20 @@ export function ReservedItemsTable({ rows, summary, empty }: ReservedItemsTableP
     setNotice(null);
   }
 
+  // Selecting one FB Name selects every row of that same FB Name.
+  const groupOf = useMemo(
+    () => Object.fromEntries(rows.map((row) => [row.id, fbNameKey(row.fbName)])),
+    [rows]
+  );
+
   function toggleOne(id: string) {
     setSelected((current) => {
       const next = new Set(current);
+      const group = groupIdsOf(id, rows.map((row) => row.id), groupOf);
       if (next.has(id)) {
-        next.delete(id);
+        group.forEach((member) => next.delete(member));
       } else {
-        next.add(id);
+        group.forEach((member) => next.add(member));
       }
       return next;
     });

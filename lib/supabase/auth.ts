@@ -47,17 +47,33 @@ export async function getCurrentProfile(): Promise<CurrentProfileResult> {
   const supabase = await createClient();
 
   // maybeSingle() returns null for zero rows instead of throwing PGRST116.
-  const { data: profile, error } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .abortSignal(AbortSignal.timeout(PROFILE_TIMEOUT_MS))
-    .maybeSingle();
+  const loadProfile = () =>
+    supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", user.id)
+      .abortSignal(AbortSignal.timeout(PROFILE_TIMEOUT_MS))
+      .maybeSingle();
+
+  let { data: profile, error } = await loadProfile();
+
+  // "fetch failed" / timeouts are network blips reaching Supabase: retry once.
+  if (error && isNetworkError(error.message)) {
+    ({ data: profile, error } = await loadProfile());
+  }
 
   if (error) {
-    console.error("Failed to load profile:", error.message);
+    if (isNetworkError(error.message)) {
+      console.warn("Profile unavailable (cannot reach Supabase):", error.message);
+    } else {
+      console.error("Failed to load profile:", error.message);
+    }
     return { user, profile: null };
   }
 
   return { user, profile: (profile as Profile) ?? null };
+}
+
+function isNetworkError(message: string | undefined): boolean {
+  return /fetch failed|network|timeout|aborted|ECONN|ENOTFOUND|ETIMEDOUT/i.test(message ?? "");
 }

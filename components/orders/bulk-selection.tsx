@@ -11,6 +11,7 @@ import {
 } from "@/app/(dashboard)/orders/reserved/actions";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { groupIdsOf } from "@/lib/utils/fb-name-group";
 import { BulkBookingDialog, type BulkBookingEntry } from "@/components/orders/workflow-dialogs";
 
 /**
@@ -33,7 +34,16 @@ function useSelection(): SelectionState {
   return value;
 }
 
-export function SelectionProvider({ ids, children }: { ids: string[]; children: ReactNode }) {
+export function SelectionProvider({
+  ids,
+  groupOf = {},
+  children,
+}: {
+  ids: string[];
+  /** id → group key (normalised FB Name). Toggling one row toggles its whole group. */
+  groupOf?: Record<string, string>;
+  children: ReactNode;
+}) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   // Drop selections for rows that left the list (shipped, cancelled, …).
@@ -49,8 +59,9 @@ export function SelectionProvider({ ids, children }: { ids: string[]; children: 
     toggle: (id) =>
       setSelected((current) => {
         const next = new Set(current);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+        const group = groupIdsOf(id, ids, groupOf);
+        if (next.has(id)) group.forEach((member) => next.delete(member));
+        else group.forEach((member) => next.add(member));
         return next;
       }),
     toggleAll: () =>

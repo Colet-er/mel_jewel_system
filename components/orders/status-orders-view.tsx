@@ -24,6 +24,7 @@ import {
   SelectionProvider,
   type BulkAction,
 } from "@/components/orders/bulk-selection";
+import { fbNameKey } from "@/lib/utils/fb-name-group";
 import { DELIVERY_STATUS_CONFIG, isDeliveryStatus, type DeliveryStatus } from "@/lib/utils/delivery-status";
 import { TrackingNumberCell } from "@/components/orders/tracking-number-cell";
 import { ClaimCodeCell, OrderSourceTag } from "@/components/orders/order-field-cells";
@@ -992,7 +993,10 @@ export async function StatusOrdersView({ kind, searchParams }: StatusOrdersViewP
               <ErrorState title={dbError.title} description={dbError.description} />
             </div>
           ) : (
-            <SelectionProvider ids={rows.map((row) => row.id)}>
+            <SelectionProvider
+              ids={rows.map((row) => row.id)}
+              groupOf={Object.fromEntries(rows.map((row) => [row.id, fbNameKey(row.fbName)]))}
+            >
               {bulkActions.length > 0 ? (
                 <BulkActionBar
                   actions={bulkActions}
